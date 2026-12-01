@@ -6,7 +6,7 @@ Handles persistent application settings, keyboard shortcuts, and NLP engine para
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +40,7 @@ class TypoPilotConfig:
     use_gpu_if_available: bool = True
 
     # NLP Professional Tone & Style Transfer Settings
-    tone_trigger_key: str = "f5"
-    tone_correction_shortcut: str = "F5"
+    tone_correction_shortcut: str = "Ctrl+Alt+F5"
     tone_correction_enabled: bool = True
     tone_model_name: str = "prithivida/informal_to_formal_styletransfer"
 
@@ -57,6 +56,10 @@ class TypoPilotConfig:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            # Retain custom shortcuts from settings saved before the tone field was added.
+            legacy_tone = data.get("tone_trigger_key")
+            if isinstance(legacy_tone, str) and legacy_tone.strip().lower() not in ("", "f5"):
+                data.setdefault("tone_correction_shortcut", legacy_tone)
             # Filter only known keys to avoid breaking on old/extra config keys
             valid_keys = {k for k in cls.__dataclass_fields__.keys()}
             filtered = {k: v for k, v in data.items() if k in valid_keys}

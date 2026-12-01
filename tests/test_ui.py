@@ -5,6 +5,7 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 from config import TypoPilotConfig
+from core.startup_manager import StartupManager
 from ui.floating_widget import FloatingWidget
 from ui.tray_manager import create_tray_icon
 from ui.settings_window import SettingsWindow
@@ -38,7 +39,24 @@ def test_settings_window_initialization(qapp):
     assert window.edit_distance_spin.value() == 3
 
 
-def test_floating_widget_initialization_and_toggle(qapp):
+def test_settings_persist_rebound_tone_and_undo_shortcuts(qapp, monkeypatch, tmp_path):
+    config_path = tmp_path / "config.json"
+    save = TypoPilotConfig.save
+    monkeypatch.setattr(TypoPilotConfig, "save", lambda self: save(self, config_path))
+    monkeypatch.setattr(StartupManager, "is_startup_enabled", lambda: False)
+    cfg = TypoPilotConfig()
+    window = SettingsWindow(cfg)
+    window.tone_shortcut_input.setText("F8")
+    window.undo_shortcut_input.setText("Ctrl+Shift+Z")
+    window._on_save()
+
+    saved = TypoPilotConfig.load(config_path)
+    assert (saved.tone_correction_shortcut, saved.undo_shortcut) == ("F8", "Ctrl+Shift+Z")
+    assert cfg == saved
+
+
+def test_floating_widget_initialization_and_toggle(qapp, monkeypatch):
+    monkeypatch.setattr(TypoPilotConfig, "save", lambda self: True)
     cfg = TypoPilotConfig(enabled=True)
     widget = FloatingWidget(cfg)
 

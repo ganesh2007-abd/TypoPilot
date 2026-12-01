@@ -5,16 +5,18 @@ Provides a clean, compact settings dialog to configure shortcuts, NLP parameters
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QTabWidget,
@@ -23,6 +25,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import TypoPilotConfig
+from core.keyboard_manager import parse_hotkey_string
 from core.startup_manager import StartupManager
 
 
@@ -40,7 +43,7 @@ class SettingsWindow(QDialog):
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
         self._init_ui()
-        self._load_values()
+        self.load_values()
 
     def _init_ui(self) -> None:
         main_layout = QVBoxLayout(self)
@@ -66,6 +69,14 @@ class SettingsWindow(QDialog):
         self.sentence_shortcut_input = QLineEdit()
         self.sentence_shortcut_input.setPlaceholderText("e.g. Ctrl+F2")
         shortcuts_form.addRow("Sentence Correction:", self.sentence_shortcut_input)
+
+        self.tone_shortcut_input = QLineEdit()
+        self.tone_shortcut_input.setPlaceholderText("e.g. Ctrl+Alt+F5")
+        shortcuts_form.addRow("Professional Tone:", self.tone_shortcut_input)
+
+        self.undo_shortcut_input = QLineEdit()
+        self.undo_shortcut_input.setPlaceholderText("e.g. Ctrl+Alt+Z")
+        shortcuts_form.addRow("Undo Last Correction:", self.undo_shortcut_input)
 
         self.cancel_shortcut_input = QLineEdit()
         self.cancel_shortcut_input.setPlaceholderText("e.g. Esc")
@@ -102,6 +113,9 @@ class SettingsWindow(QDialog):
 
         self.sentence_enabled_cb = QCheckBox("Enable sentence & paragraph grammar correction")
         sentence_nlp_form.addRow(self.sentence_enabled_cb)
+
+        self.tone_enabled_cb = QCheckBox("Enable professional tone rewriting")
+        sentence_nlp_form.addRow(self.tone_enabled_cb)
 
         self.gpu_cb = QCheckBox("Use GPU acceleration when available (Phase 8)")
         sentence_nlp_form.addRow(self.gpu_cb)
@@ -147,11 +161,13 @@ class SettingsWindow(QDialog):
 
         main_layout.addLayout(buttons_layout)
 
-    def _load_values(self) -> None:
+    def load_values(self) -> None:
         """Populates UI widgets with current configuration."""
         self.word_shortcut_input.setText(self.config.word_correction_shortcut)
         self.word_prev_shortcut_input.setText(self.config.word_correction_prev_shortcut)
         self.sentence_shortcut_input.setText(self.config.sentence_correction_shortcut)
+        self.tone_shortcut_input.setText(self.config.tone_correction_shortcut)
+        self.undo_shortcut_input.setText(self.config.undo_shortcut)
         self.cancel_shortcut_input.setText(self.config.cancel_shortcut)
 
         self.edit_distance_spin.setValue(self.config.max_edit_distance)
@@ -159,6 +175,7 @@ class SettingsWindow(QDialog):
         self.case_preservation_cb.setChecked(self.config.case_sensitive_preservation)
 
         self.sentence_enabled_cb.setChecked(self.config.sentence_correction_enabled)
+        self.tone_enabled_cb.setChecked(self.config.tone_correction_enabled)
         self.gpu_cb.setChecked(self.config.use_gpu_if_available)
 
         self.enabled_cb.setChecked(self.config.enabled)
@@ -167,23 +184,47 @@ class SettingsWindow(QDialog):
 
     def _on_save(self) -> None:
         """Persists values to config object and saves to disk."""
-        self.config.word_correction_shortcut = self.word_shortcut_input.text().strip() or "F2"
-        self.config.word_correction_prev_shortcut = self.word_prev_shortcut_input.text().strip() or "Shift+F2"
-        self.config.sentence_correction_shortcut = self.sentence_shortcut_input.text().strip() or "Ctrl+F2"
-        self.config.cancel_shortcut = self.cancel_shortcut_input.text().strip() or "Esc"
+        fields = {
+            "word_correction_shortcut": self.word_shortcut_input,
+            "word_correction_prev_shortcut": self.word_prev_shortcut_input,
+            "sentence_correction_shortcut": self.sentence_shortcut_input,
+            "tone_correction_shortcut": self.tone_shortcut_input,
+            "undo_shortcut": self.undo_shortcut_input,
+            "cancel_shortcut": self.cancel_shortcut_input,
+        }
+        defaults = TypoPilotConfig()
+        shortcuts = {
+            name: widget.text().strip() or getattr(defaults, name)
+            for name, widget in fields.items()
+        }
+        bindings = [parse_hotkey_string(value) for value in shortcuts.values()]
+        if not all(bindings) or len(set(bindings)) != len(bindings):
+            QMessageBox.warning(self, "Invalid shortcuts", "Choose a valid, distinct shortcut for each action.")
+            return
 
-        self.config.max_edit_distance = self.edit_distance_spin.value()
-        self.config.max_suggestions = self.max_suggestions_spin.value()
-        self.config.case_sensitive_preservation = self.case_preservation_cb.isChecked()
-
-        self.config.sentence_correction_enabled = self.sentence_enabled_cb.isChecked()
-        self.config.use_gpu_if_available = self.gpu_cb.isChecked()
-
-        self.config.enabled = self.enabled_cb.isChecked()
-        self.config.start_with_windows = self.startup_cb.isChecked()
-        StartupManager.set_startup(self.config.start_with_windows)
-        self.config.tray_notifications = self.notifications_cb.isChecked()
-
-        self.config.save()
+        draft = replace(
+            self.config,
+            **shortcuts,
+            max_edit_distance=self.edit_distance_spin.value(),
+            max_suggestions=self.max_suggestions_spin.value(),
+            case_sensitive_preservation=self.case_preservation_cb.isChecked(),
+            sentence_correction_enabled=self.sentence_enabled_cb.isChecked(),
+            tone_correction_enabled=self.tone_enabled_cb.isChecked(),
+            use_gpu_if_available=self.gpu_cb.isChecked(),
+            enabled=self.enabled_cb.isChecked(),
+            start_with_windows=self.startup_cb.isChecked(),
+            tray_notifications=self.notifications_cb.isChecked(),
+        )
+        startup_before = StartupManager.is_startup_enabled()
+        startup_changed = startup_before != draft.start_with_windows
+        if startup_changed and not StartupManager.set_startup(draft.start_with_windows):
+            QMessageBox.warning(self, "Settings not saved", "Windows startup could not be updated.")
+            return
+        if not draft.save():
+            if startup_changed:
+                StartupManager.set_startup(startup_before)
+            QMessageBox.warning(self, "Settings not saved", "TypoPilot could not write the settings file.")
+            return
+        vars(self.config).update(vars(draft))
         self.settings_saved.emit(self.config)
         self.accept()

@@ -39,13 +39,11 @@ class TypoPilotApp:
 
         # Initialize Correction Manager (Word-level real-time NLP coordinator)
         self.correction_manager = CorrectionManager(self.config, self.keyboard_manager)
-
-        # Start keyboard hook
-        self.keyboard_manager.start()
+        self._engine_options = self._current_engine_options()
 
         # Initialize Floating Draggable Desktop Toolbar
         self.floating_widget = FloatingWidget(self.config)
-        self.correction_manager.status_notifier = self.floating_widget.show_badge
+        self.correction_manager.status_notifier = self.floating_widget.badge_requested.emit
         self.floating_widget.pause_toggled.connect(self._on_status_changed)
         self.floating_widget.settings_clicked.connect(self.show_settings)
         self.floating_widget.quit_clicked.connect(self._on_quit)
@@ -59,11 +57,14 @@ class TypoPilotApp:
         self.tray_manager.status_changed.connect(self._on_status_changed)
         self.tray_manager.quit_requested.connect(self._on_quit)
 
+        self.keyboard_manager.start()
+
         # Show welcome notification on startup
         if self.config.tray_notifications:
+            status = "active" if self.config.enabled else "paused"
             self.tray_manager.show_notification(
                 "TypoPilot Running",
-                f"TypoPilot is active! Use the floating widget at the bottom of your screen to pause or stop anytime.",
+                f"TypoPilot is {status}. Use the floating widget to pause, resume, or quit.",
             )
 
     def show_settings(self) -> None:
@@ -71,6 +72,8 @@ class TypoPilotApp:
         if self.settings_window is None:
             self.settings_window = SettingsWindow(self.config)
             self.settings_window.settings_saved.connect(self._on_settings_saved)
+        elif not self.settings_window.isVisible():
+            self.settings_window.load_values()
 
         self.settings_window.show()
         self.settings_window.raise_()
@@ -82,21 +85,35 @@ class TypoPilotApp:
         self.tray_manager.update_icon()
         self.floating_widget.update_status(self.config.enabled)
         self.keyboard_manager.reload_bindings()
-        self.correction_manager.spell_checker = SpellChecker(updated_config)
-        self.correction_manager.sentence_corrector = SentenceCorrector(
-            updated_config, self.correction_manager.spell_checker
-        )
-        self.correction_manager.style_transfer = StyleTransferEngine(updated_config)
+        self._reload_engines()
         if self.config.tray_notifications:
             self.tray_manager.show_notification(
                 "TypoPilot Settings", "Settings have been updated successfully."
             )
 
+    def _current_engine_options(self):
+        cfg = self.config
+        spelling = (cfg.max_edit_distance, cfg.prefix_length)
+        grammar = (spelling, cfg.sentence_model_name, cfg.sentence_correction_enabled, cfg.use_gpu_if_available)
+        tone = (cfg.tone_model_name, cfg.tone_correction_enabled, cfg.use_gpu_if_available)
+        return spelling, grammar, tone
+
+    def _reload_engines(self) -> None:
+        manager = self.correction_manager
+        options = self._current_engine_options()
+        spelling, grammar, tone = options
+        previous_spelling, previous_grammar, previous_tone = self._engine_options
+        if spelling != previous_spelling:
+            manager.spell_checker = SpellChecker(self.config)
+        if grammar != previous_grammar:
+            manager.sentence_corrector = SentenceCorrector(self.config, manager.spell_checker)
+        if tone != previous_tone:
+            manager.style_transfer = StyleTransferEngine(self.config)
+        self._engine_options = options
+
     def _on_status_changed(self, enabled: bool) -> None:
         """Called when enabled state is toggled from tray menu or floating toolbar."""
         self.config.enabled = enabled
-        self.config.save()
-        self.keyboard_manager.config.enabled = enabled
         self.keyboard_manager.reset_state()
         self.tray_manager.update_icon()
         self.floating_widget.update_status(enabled)

@@ -1,101 +1,103 @@
-"""Unit tests for the global keyboard manager."""
+"""Test exact chord matching, dispatch, and Windows keyboard event suppression."""
 
+from types import SimpleNamespace
+
+import pytest
+import win32con
 from pynput.keyboard import Key, KeyCode
+
 from config import TypoPilotConfig
 from core.keyboard_manager import KeyboardManager, normalize_key, parse_hotkey_string
 
 
 def test_parse_hotkeys():
-    f2_keys = parse_hotkey_string("F2")
-    assert Key.f2 in f2_keys
-
-    shift_f2_keys = parse_hotkey_string("Shift+F2")
-    assert Key.shift in shift_f2_keys
-    assert Key.f2 in shift_f2_keys
-
-    ctrl_f2_keys = parse_hotkey_string("Ctrl+F2")
-    assert Key.ctrl_l in ctrl_f2_keys
-    assert Key.f2 in ctrl_f2_keys
-
-    esc_keys = parse_hotkey_string("Esc")
-    assert Key.esc in esc_keys
+    assert parse_hotkey_string("F2") == {Key.f2}
+    assert parse_hotkey_string("Shift+F2") == {Key.shift, Key.f2}
+    assert parse_hotkey_string("Ctrl+F2") == {Key.ctrl_l, Key.f2}
+    assert parse_hotkey_string("Esc") == {Key.esc}
+    assert not parse_hotkey_string("Ctrl+NoSuchKey")
+    assert not parse_hotkey_string("Ctrl+")
+    assert not parse_hotkey_string("Z")
 
 
 def test_normalize_key():
     assert normalize_key(Key.ctrl_r) == Key.ctrl_l
     assert normalize_key(Key.alt_r) == Key.alt_l
     assert normalize_key(Key.shift_r) == Key.shift
-    assert normalize_key(Key.f2) == Key.f2
+    assert normalize_key(KeyCode.from_char("Z")) == KeyCode.from_vk(90)
 
 
-def test_keyboard_manager_matching_and_priority():
+class Suppressed(Exception):
+    pass
+
+
+def test_configured_chord_suppresses_only_its_trigger_and_runs_after_release(monkeypatch):
     cfg = TypoPilotConfig()
-    km = KeyboardManager(cfg)
+    manager = KeyboardManager(cfg)
+    callbacks = []
+    monkeypatch.setattr(manager, "_trigger_callback", callbacks.append)
 
-    triggered = []
+    def suppress():
+        raise Suppressed()
 
-    km.on_word_correction_next = lambda: triggered.append("next")
-    km.on_word_correction_prev = lambda: triggered.append("prev")
-    km.on_sentence_correction = lambda: triggered.append("sentence")
-    km.on_cancel_restore = lambda: triggered.append("cancel")
+    manager._listener = SimpleNamespace(suppress_event=suppress)
+    actions = []
+    manager.on_tone_rewrite = lambda: actions.append("tone")
 
-    import time
+    def event(message, key, flags=0):
+        return manager._win32_filter(message, SimpleNamespace(vkCode=key.value.vk, flags=flags))
 
-    # 1. Test next candidate (bare F2)
-    km._on_press(Key.f2)
-    time.sleep(0.05)
-    assert triggered == ["next"]
-    # Simulate callback finished by clearing _busy
-    km._busy = False
-    km._on_release(Key.f2)
+    for key in (Key.f3, Key.f4, Key.f5, Key.f6):
+        assert event(win32con.WM_KEYDOWN, key) is False
+        assert event(win32con.WM_KEYUP, key) is False
+    assert callbacks == []
+    event(win32con.WM_KEYDOWN, Key.ctrl_r)
+    event(win32con.WM_SYSKEYDOWN, Key.alt_l)
+    for message in (win32con.WM_SYSKEYDOWN, win32con.WM_SYSKEYDOWN, win32con.WM_SYSKEYUP):
+        with pytest.raises(Suppressed):
+            event(message, Key.f5)
+    assert callbacks == []
+    event(win32con.WM_SYSKEYUP, Key.alt_l)
+    assert callbacks == []
+    event(win32con.WM_KEYUP, Key.ctrl_r)
+    callbacks.pop()()
+    assert actions == ["tone"]
 
-    # 2. Test previous candidate (Shift + F2)
-    triggered.clear()
-    km._on_press(Key.shift)
-    km._on_press(Key.f2)
-    time.sleep(0.05)
-    assert triggered == ["prev"]
-    km._busy = False
-    km._on_release(Key.f2)
-    km._on_release(Key.shift)
-
-    # 3. Test cancel (Esc)
-    triggered.clear()
-    km._on_press(Key.esc)
-    time.sleep(0.05)
-    assert triggered == ["cancel"]
-    km._busy = False
-    km._on_release(Key.esc)
-
-    # 4. Test suppression
-    triggered.clear()
-    km.suppress_hooks = True
-    km._on_press(Key.f2)
-    time.sleep(0.05)
-    assert triggered == []
-    km.suppress_hooks = False
-
-    # 5. Test disabled config
-    triggered.clear()
+    manager._busy = False
+    cfg.tone_correction_shortcut = "F8"
+    manager.reload_bindings()
+    assert event(win32con.WM_KEYDOWN, Key.f8, flags=0x10) is False
+    assert callbacks == []
+    with pytest.raises(Suppressed):
+        event(win32con.WM_KEYDOWN, Key.f8)
     cfg.enabled = False
-    km._on_press(Key.f2)
-    time.sleep(0.05)
-    assert triggered == []
+    manager.reset_state()
+    with pytest.raises(Suppressed):
+        event(win32con.WM_KEYUP, Key.f8)
+    assert callbacks == []
 
-    # 6. Test _busy prevents duplicate triggers
-    cfg.enabled = True
-    triggered.clear()
-    km._busy = True
-    km._on_press(Key.f2)
-    time.sleep(0.05)
-    assert triggered == []  # Blocked because _busy is True
-    km._busy = False
 
-    # 7. Test _on_release works even during suppress (key tracking)
-    km._current_keys.clear()
-    km.suppress_hooks = True
-    km._on_press(Key.f2)      # ignored, not added to _current_keys
-    km._current_keys.add(Key.f2)  # simulate it being there
-    km._on_release(Key.f2)    # should still remove from _current_keys
-    assert Key.f2 not in km._current_keys  # Key properly cleaned up
-    km.suppress_hooks = False
+def test_sentence_and_previous_bindings_do_not_trigger_the_bare_word_action(monkeypatch):
+    cfg = TypoPilotConfig()
+    manager = KeyboardManager(cfg)
+    dispatched = []
+    monkeypatch.setattr(manager, "_trigger_callback", dispatched.append)
+    manager.on_word_correction_next = lambda: "next"
+    manager.on_word_correction_prev = lambda: "previous"
+    manager.on_sentence_correction = lambda: "sentence"
+
+    for modifier, expected in ((Key.shift_r, "previous"), (Key.ctrl_r, "sentence")):
+        assert not manager._on_press(modifier)
+        assert manager._on_press(Key.f2)
+        assert manager._on_release(Key.f2)
+        assert dispatched == []
+        assert not manager._on_release(modifier)
+        assert dispatched.pop()() == expected
+        manager._busy = False
+
+    cfg.sentence_correction_enabled = False
+    manager._on_press(Key.ctrl_r)
+    assert not manager._on_press(Key.f2)
+    manager._on_release(Key.f2)
+    manager._on_release(Key.ctrl_r)
+    assert dispatched == []

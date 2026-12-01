@@ -1,384 +1,310 @@
-"""Cursor-aware text detection and manipulation module for TypoPilot.
-
-Implements Windows UI Automation TextPattern inspection for cursor-level
-detection and a non-destructive clipboard backup/restore fallback.
-"""
+"""Read and replace text in the currently focused Windows control."""
 
 from __future__ import annotations
 
 import re
 import time
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from uuid import uuid4
+
 import uiautomation as auto
-import pyperclip
 from pynput.keyboard import Controller, Key
+
+from core import clipboard
+
+_START = auto.TextPatternRangeEndpoint.Start
+_END = auto.TextPatternRangeEndpoint.End
+_CHAR = auto.TextUnit.Character
+_WORD = r"\w+(?:['’\-]\w+)*"
+Focus = tuple[int, tuple[int, ...]]
+
+
+@dataclass
+class TextTarget:
+    """A snapshot for one operation. UI Automation ranges stay on its worker thread."""
+
+    focus: Focus
+    text: str
+    selection: auto.TextRange | None = None
+    span: auto.TextRange | None = None
+    start: int | None = None
+
+
+@dataclass(frozen=True)
+class EditLocation:
+    """The exact start of a replacement in a specific control."""
+
+    focus: Focus
+    start: int
 
 
 @dataclass
 class DetectedWord:
-    """Represents a word detected at or immediately before the cursor."""
-    raw_word: str                    # The extracted clean word characters (e.g. "recieved")
-    full_token: str                  # Token including punctuation (e.g. "(recieved),")
-    trailing_punctuation: str = ""   # Any trailing punctuation (e.g. "),")
-    leading_punctuation: str = ""    # Any leading punctuation (e.g. "(")
-    leading_whitespace: str = ""     # Any leading whitespace captured (e.g. " ")
-    trailing_whitespace: str = ""    # Any trailing spaces between word and cursor (e.g. " ")
-    chars_to_delete: int = 0         # Exact number of backspaces needed from cursor
-    chars_after_cursor: int = 0      # Characters after cursor if caret is positioned inside word
-    context_before: str = ""         # Preceding words for context-aware NLP ranking
-    context_after: str = ""          # Subsequent words for context-aware NLP ranking
-    method: str = "uia"              # "uia" or "fallback"
+    target: TextTarget
+    raw_word: str
+    context_before: str = ""
 
 
-def split_word_and_punctuation(token: str) -> Tuple[str, str, str]:
-    """Splits a raw token into (leading_punct, clean_word, trailing_punct).
-
-    Example: '"recieved",' -> ('"', 'recieved', '",')
-    """
-    match = re.match(r"^([^\w]*)([\w\'-]+)([^\w]*)$", token, re.UNICODE)
+def split_word_and_punctuation(token: str) -> tuple[str, str, str]:
+    """Split a token such as '"recieved",' into a word and its surrounding marks."""
+    match = re.fullmatch(rf"([^\w\s]*?)({_WORD})([^\w\s]*?)", token)
     if match:
         return match.group(1), match.group(2), match.group(3)
     return "", token.strip(), ""
 
 
-class TextHandler:
-    """Handles cursor-level text detection, selection, and non-destructive replacement."""
+def _comparable(text: str) -> str:
+    return text.replace("\r\n", "\n")
 
+
+class TextHandler:
     def __init__(self):
         self.keyboard_controller = Controller()
 
-    def get_focused_element(self) -> Optional[auto.Control]:
-        """Returns the currently active / focused Windows control."""
+    def _focused_control(self):
+        """Reject password fields before inspecting text or sending keys."""
         try:
-            return auto.GetFocusedControl()
-        except Exception:
-            return None
-
-    def is_secure_or_password_field(self, element: Optional[auto.Control] = None) -> bool:
-        """Checks if the focused control is a password or secure field to protect user privacy."""
-        if element is None:
-            element = self.get_focused_element()
-        if element is None:
-            return False
-        try:
-            # Check native UIA IsPassword property
-            if getattr(element, "IsPassword", False):
-                return True
-            # Also check control type or class name patterns
-            control_type = getattr(element, "ControlTypeName", "")
-            class_name = getattr(element, "ClassName", "").lower()
-            if "password" in class_name or "secure" in class_name:
-                return True
+            element = auto.GetFocusedControl()
+            if element and not element.IsPassword:
+                name = element.ClassName.lower()
+                if "password" not in name and "secure" not in name:
+                    hwnd = auto.GetForegroundWindow()
+                    runtime_id = tuple(element.GetRuntimeId())
+                    if hwnd and runtime_id:
+                        return (hwnd, runtime_id), element
         except Exception:
             pass
-        return False
-
-    def detect_word_via_uia(self) -> Optional[DetectedWord]:
-        """Attempts to detect the word at or immediately before the cursor using UI Automation TextPattern."""
-        try:
-            element = self.get_focused_element()
-            if element is None or self.is_secure_or_password_field(element):
-                return None
-
-            pattern = element.GetPattern(auto.PatternId.TextPattern)
-            if pattern is None:
-                return None
-
-            selection = pattern.GetSelection()
-            if not selection or len(selection) == 0:
-                return None
-
-            caret_range = selection[0]
-
-            # Inspect text preceding caret (up to 80 chars)
-            inspect_before = caret_range.Clone()
-            inspect_before.MoveEndpointByUnit(
-                auto.TextPatternRangeEndpoint.Start,
-                auto.TextUnit.Character,
-                -80,
-            )
-            text_before = inspect_before.GetText(-1)
-
-            if not text_before:
-                return None
-
-            # Inspect text immediately following caret (up to 30 chars for inside-word detection)
-            text_after = ""
-            try:
-                inspect_after = caret_range.Clone()
-                inspect_after.MoveEndpointByUnit(
-                    auto.TextPatternRangeEndpoint.End,
-                    auto.TextUnit.Character,
-                    30,
-                )
-                text_after = inspect_after.GetText(-1)
-            except Exception:
-                text_after = ""
-
-            # Check word boundary before caret
-            match_before = re.search(r"([^\w\s]*)([\w\'-]+)([^\w\s]*)(\s*)$", text_before)
-            if not match_before:
-                return None
-
-            lead_punct = match_before.group(1)
-            word_part_before = match_before.group(2)
-            trail_punct = match_before.group(3)
-            trailing_spaces = match_before.group(4)
-
-            # Check if caret is inside a word
-            chars_after_word = 0
-            word_part_after = ""
-            if not trailing_spaces and text_after:
-                match_after = re.match(r"^([\w\'-]+)", text_after)
-                if match_after:
-                    word_part_after = match_after.group(1)
-                    chars_after_word = len(word_part_after)
-
-            full_clean_word = word_part_before + word_part_after
-            if not full_clean_word or not any(c.isalpha() for c in full_clean_word):
-                return None
-
-            full_token = f"{lead_punct}{full_clean_word}{trail_punct}"
-            chars_to_delete = len(lead_punct) + len(word_part_before) + len(trail_punct) + len(trailing_spaces)
-
-            context_before = text_before[: -chars_to_delete].strip()
-
-            return DetectedWord(
-                raw_word=full_clean_word,
-                full_token=full_token,
-                trailing_punctuation=trail_punct,
-                leading_punctuation=lead_punct,
-                trailing_whitespace=trailing_spaces,
-                chars_to_delete=chars_to_delete,
-                chars_after_cursor=chars_after_word,
-                context_before=context_before,
-                context_after=text_after[chars_after_word:].strip(),
-                method="uia",
-            )
-        except Exception:
-            return None
-
-    def detect_word_via_selection_fallback(self) -> Optional[DetectedWord]:
-        """Fallback method: Selects the word preceding the cursor using Ctrl+Shift+Left,
-
-        reads it via a non-destructive clipboard backup/restore, and returns the DetectedWord.
-        """
-        # Step 1: Backup existing clipboard content
-        clipboard_backup = ""
-        try:
-            clipboard_backup = pyperclip.paste()
-        except Exception:
-            pass
-
-        try:
-            # Step 2: Select preceding word: Ctrl+Shift+Left
-            # Press Ctrl+Shift+Left
-            with self.keyboard_controller.pressed(Key.ctrl, Key.shift):
-                self.keyboard_controller.tap(Key.left)
-            time.sleep(0.04)
-
-            # Step 3: Copy selected text: Ctrl+C
-            with self.keyboard_controller.pressed(Key.ctrl):
-                self.keyboard_controller.tap("c")
-            time.sleep(0.04)
-
-            selected_text = pyperclip.paste()
-
-            # Check leading and trailing whitespace captured by Windows selection
-            lead_spaces = selected_text[: len(selected_text) - len(selected_text.lstrip())]
-            trail_spaces = selected_text[len(selected_text.rstrip()):]
-            clean_token = selected_text.strip()
-
-            if not clean_token or "\n" in clean_token or " " in clean_token:
-                # Deselect by pressing Right arrow to restore cursor
-                self.keyboard_controller.tap(Key.right)
-                return None
-
-            leading, clean_word, trailing = split_word_and_punctuation(clean_token)
-            if not clean_word or not any(c.isalpha() for c in clean_word):
-                # Deselect and return cursor
-                self.keyboard_controller.tap(Key.right)
-                return None
-
-            return DetectedWord(
-                raw_word=clean_word,
-                full_token=f"{leading}{clean_word}{trailing}",
-                trailing_punctuation=trailing,
-                leading_punctuation=leading,
-                leading_whitespace=lead_spaces,
-                trailing_whitespace=trail_spaces,
-                chars_to_delete=len(clean_token),
-                chars_after_cursor=0,
-                context_before="",
-                context_after="",
-                method="fallback",
-            )
-        finally:
-            # Step 4: Always restore the user's original clipboard content
-            try:
-                pyperclip.copy(clipboard_backup)
-            except Exception:
-                pass
-
-    def detect_word_at_cursor(self) -> Optional[DetectedWord]:
-        """Primary entry point: Attempts UIA detection first; falls back to selection if needed."""
-        # Check security
-        if self.is_secure_or_password_field():
-            return None
-
-        # Try UIA first
-        word = self.detect_word_via_uia()
-        if word is not None:
-            return word
-
-        # Fallback to selection-based word detection
-        return self.detect_word_via_selection_fallback()
-
-    def get_selected_text(self) -> Tuple[Optional[str], Optional[str]]:
-        """Retrieves currently highlighted/selected text in the active window.
-
-        Returns:
-            Tuple of (selected_text, clipboard_backup_to_restore_later).
-        """
-        if self.is_secure_or_password_field():
-            return None, None
-
-        # 1. Try via UI Automation TextPattern (zero clipboard impact)
-        try:
-            element = self.get_focused_element()
-            if element is not None:
-                pattern = element.GetPattern(auto.PatternId.TextPattern)
-                if pattern is not None:
-                    selection = pattern.GetSelection()
-                    if selection and len(selection) > 0:
-                        text = selection[0].GetText(-1)
-                        if text and text.strip():
-                            # Successfully got selected text with 0 clipboard modification
-                            return text, None
-        except Exception:
-            pass
-
-        # 2. Universal fallback: Ctrl+C with clipboard backup
-        clipboard_backup = ""
-        try:
-            clipboard_backup = pyperclip.paste()
-        except Exception:
-            pass
-
-        sentinel = f"__TYPOPILOT_SENTINEL_{time.time()}__"
-        try:
-            # Set sentinel so we know if Ctrl+C actually copied any new highlighted text
-            try:
-                pyperclip.copy(sentinel)
-                time.sleep(0.015)
-            except Exception:
-                pass
-
-            # Tap Ctrl+C
-            with self.keyboard_controller.pressed(Key.ctrl):
-                self.keyboard_controller.tap("c")
-            time.sleep(0.04)
-
-            selected_text = pyperclip.paste()
-            # Only accept text if Ctrl+C actually copied something new (not sentinel or empty)
-            if selected_text and selected_text != sentinel and selected_text.strip():
-                return selected_text, clipboard_backup
-        except Exception:
-            pass
-
-        # If nothing was selected, restore clipboard immediately
-        try:
-            pyperclip.copy(clipboard_backup)
-        except Exception:
-            pass
-
         return None, None
 
-    def replace_selected_text(self, new_text: str, clipboard_backup: Optional[str] = None) -> bool:
-        """Replaces currently selected text with new_text and restores original clipboard."""
-        if not new_text:
+    def _get_selection(self, element):
+        """Return a single native range, or None when the provider has no selection."""
+        pattern = element.GetPattern(auto.PatternId.TextPattern)
+        ranges = pattern.GetSelection() if pattern is not None else None
+        if ranges and len(ranges) != 1:
+            raise ValueError("Multiple selections cannot be edited as a single range")
+        return ranges[0] if ranges else None
+
+    @staticmethod
+    def _can_use_fallback(element) -> bool:
+        # Ctrl+C in a non-editor can change state (for example, interrupt a terminal command).
+        if element.ControlType != auto.ControlType.EditControl:
             return False
+        value = element.GetPattern(auto.PatternId.ValuePattern)
+        return value is None or not value.IsReadOnly
 
-        orig_clipboard = clipboard_backup
-        if orig_clipboard is None:
-            try:
-                orig_clipboard = pyperclip.paste()
-            except Exception:
-                orig_clipboard = ""
+    @staticmethod
+    def _start_offset(span):
+        """Count provider text units from the start of the document."""
+        prefix = span.Clone()
+        prefix.MoveEndpointByRange(_END, span, _START, waitTime=0)
+        return -prefix.MoveEndpointByUnit(_START, _CHAR, -2147483647, waitTime=0)
 
+    @staticmethod
+    def _end_caret(span):
+        caret = span.Clone()
+        caret.MoveEndpointByRange(_START, span, _END, waitTime=0)
+        return caret
+
+    def _target_is_current(self, target: TextTarget) -> bool:
+        focus, element = self._focused_control()
+        if focus != target.focus:
+            return False
+        if target.selection is None:
+            return True
+        current = self._get_selection(element)
+        return (
+            current is not None
+            and current.Compare(target.selection)
+            and target.span.GetText(-1) == target.text
+            and self._start_offset(target.span) == target.start
+        )
+
+    def detect_word_at_cursor(self) -> DetectedWord | None:
         try:
-            # Copy new text to clipboard
-            try:
-                pyperclip.copy(new_text)
-                time.sleep(0.02)
-                # Paste into target application (Ctrl+V)
+            focus, element = self._focused_control()
+            if focus is None:
+                return None
+            selection = self._get_selection(element)
+            if selection is not None:
+                return self._detect_uia_word(focus, selection)
+            if self._can_use_fallback(element):
+                return self._detect_fallback_word(focus)
+            return None
+        except Exception:
+            return None
+
+    def _detect_uia_word(self, focus, selection) -> DetectedWord | None:
+        if not selection.Compare(self._end_caret(selection)):
+            return None
+        before, after = selection.Clone(), selection.Clone()
+        before_count = -before.MoveEndpointByUnit(_START, _CHAR, -80, waitTime=0)
+        after_count = after.MoveEndpointByUnit(_END, _CHAR, 80, waitTime=0)
+        left, right = before.GetText(-1), after.GetText(-1)
+        nearby = left + right
+        caret = len(left)
+        last_word = None
+        for word in re.finditer(_WORD, nearby):
+            if word.start() > caret:
+                break
+            last_word = word
+        if last_word is None or (last_word.start() == 0 and before_count == 80):
+            return None
+        word_start, word_end = last_word.span()
+        if word_end == len(nearby) and after_count == 80:
+            return None
+        if not re.fullmatch(r"[^\w\s]*[^\S\r\n]*", nearby[word_end:caret]):
+            return None
+        word = last_word.group()
+        if not any(char.isalpha() for char in word):
+            return None
+
+        end = max(caret, word_end)
+        span = selection.Clone()
+        span.MoveEndpointByUnit(_START, _CHAR, word_start - caret, waitTime=0)
+        span.MoveEndpointByUnit(_END, _CHAR, end - caret, waitTime=0)
+        exact = nearby[word_start:end]
+        if span.GetText(-1) != exact:
+            return None
+
+        return DetectedWord(
+            TextTarget(focus, exact, selection, span, self._start_offset(span)),
+            word,
+            context_before=left[:word_start].strip(),
+        )
+
+    def _detect_fallback_word(self, focus) -> DetectedWord | None:
+        with self.keyboard_controller.pressed(Key.ctrl, Key.shift):
+            self.keyboard_controller.tap(Key.left)
+        time.sleep(0.025)
+        text = self._copy_selection(focus)
+        if text:
+            stripped = text.strip()
+            _, word, _ = split_word_and_punctuation(stripped)
+            if re.fullmatch(_WORD, word) and any(char.isalpha() for char in word):
+                return DetectedWord(TextTarget(focus, text), word)
+        self.release_fallback_selection(focus)
+        return None
+
+    def release_fallback_selection(self, focus: Focus) -> None:
+        if self._focused_control()[0] == focus:
+            self.keyboard_controller.tap(Key.right)
+
+    def get_selected_text(self) -> TextTarget | None:
+        try:
+            focus, element = self._focused_control()
+            if focus is None:
+                return None
+            selection = self._get_selection(element)
+            if selection is not None:
+                text = selection.GetText(-1)
+                if text.strip():
+                    return TextTarget(focus, text, selection, selection, self._start_offset(selection))
+                return None
+            if self._can_use_fallback(element):
+                text = self._copy_selection(focus)
+                if text and text.strip():
+                    return TextTarget(focus, text)
+        except Exception:
+            pass
+        return None
+
+    def _copy_selection(self, focus: Focus) -> str | None:
+        sentinel = uuid4().hex
+        try:
+            with clipboard.temporary_text(sentinel) as owned:
+                if self._focused_control()[0] != focus:
+                    return None
+                with self.keyboard_controller.pressed(Key.ctrl):
+                    self.keyboard_controller.tap("c")
+                time.sleep(0.06)
+                # A copy that didn't happen leaves the sentinel in place.
+                copied, sequence = clipboard.read_text(focus[0])
+                if sequence is not None and sequence != owned[0]:
+                    owned[0] = sequence
+                    if copied != sentinel and self._focused_control()[0] == focus:
+                        return copied
+        except Exception:
+            pass
+        return None
+
+    def locate_edit(self, location: EditLocation | None, expected: str) -> TextTarget | None:
+        """Find an edit only when the same control and exact text location are active."""
+        if location is None:
+            return None
+        try:
+            focus, element = self._focused_control()
+            if focus != location.focus:
+                return None
+            selection = self._get_selection(element)
+            if selection is None:
+                return None
+            span = selection.Clone()
+            if selection.Compare(self._end_caret(selection)):
+                span.MoveEndpointByUnit(_START, _CHAR, -len(expected), waitTime=0)
+                if _comparable(span.GetText(-1)) != _comparable(expected):
+                    # Providers may expose CRLF as either one or two character units.
+                    span = span.FindText(expected, backward=True, ignoreCase=False)
+                    if span is None or not selection.Compare(self._end_caret(span)):
+                        return None
+            actual = span.GetText(-1)
+            if _comparable(actual) == _comparable(expected) and self._start_offset(span) == location.start:
+                return TextTarget(focus, actual, selection, span, location.start)
+        except Exception:
+            pass
+        return None
+
+    def replace_text(self, target: TextTarget, replacement: str) -> tuple[bool, EditLocation | None]:
+        """Replace a verified range, returning its location when the provider exposes one."""
+        try:
+            if not self._target_is_current(target):
+                return False, None
+            location = None
+            if target.span is not None:
+                if target.start is None:
+                    return False, None
+                if target.span.GetAttributeValue(auto.TextAttributeId.IsReadOnlyAttribute) is True:
+                    return False, None
+                location = EditLocation(target.focus, target.start)
+            elif self._copy_selection(target.focus) != target.text:
+                return False, None
+
+            with clipboard.temporary_text(replacement) as owned:
+                if not self._target_is_current(target):
+                    return False, None
+                if target.span is not None and not target.span.Select(waitTime=0):
+                    return False, None
+                if self._focused_control()[0] != target.focus:
+                    return False, None
+                if target.span is not None:
+                    _, element = self._focused_control()
+                    selected = self._get_selection(element)
+                    if selected is None or not selected.Compare(target.span) or selected.GetText(-1) != target.text:
+                        return False, None
+                if clipboard.sequence_number() != owned[0]:
+                    return False, None
                 with self.keyboard_controller.pressed(Key.ctrl):
                     self.keyboard_controller.tap("v")
-                time.sleep(0.04)
-                return True
-            except Exception:
-                # Fallback: if clipboard is locked or restricted, type directly
-                self.type_string(new_text)
-                return True
-        finally:
-            # Always restore user's original clipboard
-            try:
-                if orig_clipboard is not None:
-                    pyperclip.copy(orig_clipboard)
-            except Exception:
-                pass
-
-    def replace_word(self, detected: DetectedWord, new_word: str) -> bool:
-        """Replaces the detected misspelled word with the new word,
-
-        preserving original casing and trailing punctuation.
-        """
-        # Preserve capitalization
-        cased_replacement = preserve_capitalization(detected.raw_word, new_word)
-        final_token = f"{detected.leading_punctuation}{cased_replacement}{detected.trailing_punctuation}"
-
-        # If detected via fallback, the word is currently selected in the target app!
-        # Typing replacement or pasting replaces the selected text immediately.
-        # If detected via UIA, we select backspace characters and insert.
-        try:
-            if detected.method == "fallback":
-                # Text is currently selected, simply type replacement or paste
-                self.type_string(final_token)
-                return True
-            else:
-                # In UIA mode, cursor is after the word. Backspace the token length and type new word.
-                chars_to_delete = len(detected.full_token)
-                for _ in range(chars_to_delete):
-                    self.keyboard_controller.tap(Key.backspace)
-                    time.sleep(0.005)
-
-                self.type_string(final_token)
-                return True
-        except Exception as e:
-            print(f"[TypoPilot] Error during text replacement: {e}")
-            return False
-
-    def type_string(self, text: str) -> None:
-        """Types a string into the currently focused window with stable pacing."""
-        for char in text:
-            self.keyboard_controller.tap(char)
-            time.sleep(0.004)
+                if location is None:
+                    time.sleep(0.08)
+                else:
+                    # Keep the paste text available until the target processes the input.
+                    for _ in range(10):
+                        if self.locate_edit(location, replacement) is not None:
+                            break
+                        time.sleep(0.02)
+                    else:
+                        return False, None
+            return True, location
+        except Exception:
+            return False, None
 
 
 def preserve_capitalization(original: str, candidate: str) -> str:
-    """Matches the capitalization pattern of the original word onto the candidate.
-
-    Examples:
-        'recieve' -> 'receive' (all lowercase)
-        'Recieve' -> 'Receive' (Title Case)
-        'RECIEVE' -> 'RECEIVE' (ALL UPPERCASE)
-    """
+    """Match the capitalization pattern of the original word."""
     if not original or not candidate:
         return candidate
-
     if original.isupper():
         return candidate.upper()
-    elif original.istitle() or (original[0].isupper() and original[1:].islower()):
+    if original.istitle() or (original[0].isupper() and original[1:].islower()):
         return candidate.capitalize()
     return candidate.lower()

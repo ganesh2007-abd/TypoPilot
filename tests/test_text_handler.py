@@ -1,6 +1,6 @@
 """Unit tests for text detection, casing preservation, and word boundary splitting."""
 
-from core.text_handler import DetectedWord, preserve_capitalization, split_word_and_punctuation
+from core.text_handler import preserve_capitalization, split_word_and_punctuation
 
 
 def test_split_word_and_punctuation():
@@ -45,19 +45,3 @@ def test_preserve_capitalization():
     # Mixed or empty
     assert preserve_capitalization("", "word") == "word"
     assert preserve_capitalization("word", "") == ""
-
-
-def test_detected_word_model():
-    dw = DetectedWord(
-        raw_word="recieved",
-        full_token="recieved,",
-        trailing_punctuation=",",
-        leading_punctuation="",
-        context_before="I have",
-        context_after="yesterday",
-        method="uia",
-    )
-    assert dw.raw_word == "recieved"
-    assert dw.full_token == "recieved,"
-    assert dw.trailing_punctuation == ","
-    assert dw.context_before == "I have"

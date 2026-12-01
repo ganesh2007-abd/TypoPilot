@@ -95,11 +95,11 @@
 Unlike conventional autocorrect mechanisms that aggressively disrupt active typing through unsolicited text replacement, TypoPilot operates strictly on explicit user command via global keyboard shortcuts. It incorporates a tri-tier NLP architecture:
 \begin{enumerate}[noitemsep]
     \item \textbf{Word Typo Correction (\texttt{Fn + F2}):} High-throughput Symmetric Delete spelling correction combined with bigram context re-ranking and two-way candidate cycling (\texttt{F2} / \texttt{Shift + F2}).
-    \item \textbf{Neural Grammar Error Correction (\texttt{Fn + F3}):} Quantized Sequence-to-Sequence Transformer models running dynamic INT8 quantization on CPU ($<$ 100~MB RAM, sub-150~ms latency) for correcting complex tense disagreement and syntactic structures.
-    \item \textbf{Professional Tone Transfer (\texttt{Fn + F5}):} Deep sequence-to-sequence style transfer model paired with a high-precision corporate etiquette engine that transforms informal or blunt drafts into polished, polite corporate English.
+    \item \textbf{Neural Grammar Error Correction (\texttt{Ctrl + F2}):} Quantized Sequence-to-Sequence Transformer models running dynamic INT8 quantization on CPU ($<$ 100~MB RAM, sub-150~ms latency) for correcting complex tense disagreement and syntactic structures.
+    \item \textbf{Professional Tone Transfer (\texttt{Ctrl + Alt + F5}):} Deep sequence-to-sequence style transfer model paired with a high-precision corporate etiquette engine that transforms informal or blunt drafts into polished, polite corporate English.
 \end{enumerate}
 
-To guarantee seamless execution on standard client laptops without dedicated GPUs, both deep learning models are dynamically quantized (INT8 on CPU), keeping total memory consumption under 280~MB and cold-start latency at zero via background daemon pre-warming. The complete codebase is covered by 41 unit and end-to-end integration tests achieving a 100\% pass rate.
+To guarantee seamless execution on standard client laptops without dedicated GPUs, both deep learning models are dynamically quantized (INT8 on CPU), keeping total memory consumption under 280~MB and cold-start latency at zero via background daemon pre-warming. The test suite covers the correction engines and simulates the Windows editor and clipboard for desktop integration checks.
 
 % =========================================================================
 \section{Motivation and Problem Formulation}
@@ -126,15 +126,7 @@ TypoPilot is structured into modular layers adhering to separation of concerns:
 \end{itemize}
 
 \subsection{Loop Suppression and Keystroke Safety}
-When TypoPilot replaces text on screen, it generates synthetic backspace and character keystrokes. Without safeguard mechanisms, the global keyboard listener would intercept these synthetic keystrokes, triggering an infinite recursive feedback loop. TypoPilot resolves this through an atomic suppression flag:
-\begin{lstlisting}[language=Python]
-self.keyboard_manager.suppress_hooks = True
-try:
-    self.text_handler.replace_selected_text(new_text=corrected)
-finally:
-    self.keyboard_manager.suppress_hooks = False
-\end{lstlisting}
-While hooks are suppressed, \texttt{\_on\_press} rejects all incoming action triggers, while \texttt{\_on\_release} continues tracking the physical state of keys so the OS never registers stuck modifier keys.
+The global keyboard hook ignores events marked by Windows as injected. It consumes the trigger key for a configured shortcut and dispatches the action after the chord is released. TypoPilot checks the current control and selection before replacing text, then restores the clipboard if another application has not changed it.
 
 % =========================================================================
 \section{Core Capabilities and NLP Engines}
@@ -159,7 +151,7 @@ TypoPilot captures the token immediately preceding the caret using Windows UI Au
     \item \textbf{Session Invalidation Guard:} If the user navigates the cursor to a different word, the cycling session expires immediately to prevent replacing the wrong token.
 \end{itemize}
 
-\subsection{Quantized Neural Grammar Error Correction (\texttt{Fn + F3})}
+\subsection{Quantized Neural Grammar Error Correction (\texttt{Ctrl + F2})}
 Simple rule-based correctors cannot repair nuanced grammatical agreement errors. TypoPilot integrates a sequence-to-sequence transformer model fine-tuned for GEC (\texttt{Unbabel/gec-t5\_small} / \texttt{vennify/t5-base-grammar-correction}).
 
 \subsubsection{Dynamic INT8 Quantization}
@@ -183,9 +175,9 @@ def _warmup(self) -> None:
         self._model.generate(**inputs, max_length=16, num_beams=1)
     self._is_warmed_up = True
 \end{lstlisting}
-When the user subsequently presses \texttt{Fn + F3}, the weights, memory buffers, and inference kernels are already primed in memory.
+When the user subsequently presses \texttt{Ctrl + F2}, the weights, memory buffers, and inference kernels are already primed in memory.
 
-\subsection{Professional Tone and Style Transfer (\texttt{Fn + F5})}
+\subsection{Professional Tone and Style Transfer (\texttt{Ctrl + Alt + F5})}
 \label{sec:tone}
 For professional correspondence, TypoPilot introduces a sequence-to-sequence style transfer engine capable of transforming casual, blunt, or shorthand drafts into polite corporate English.
 
@@ -222,8 +214,8 @@ The engine uses a two-stage hybrid pipeline:
 \end{tabularx}
 \end{table}
 
-\subsection{Unified Undo History (\texttt{Fn + F4})}
-All modifications applied by TypoPilot (word replacements, sentence corrections, and tone transformations) are recorded in an in-memory stack managed by \texttt{UndoManager}. Pressing \texttt{Fn + F4} (or \texttt{Ctrl + Alt + Z}) pops the most recent record and atomically restores the original text.
+\subsection{Unified Undo History (\texttt{Ctrl + Alt + Z})}
+All modifications applied by TypoPilot (word replacements, sentence corrections, and tone transformations) are recorded in an in-memory stack managed by \texttt{UndoManager}. Pressing \texttt{Ctrl + Alt + Z} restores the most recent edit if the same control and corrected span are still active. Clipboard-only edits can be undone using the host application.
 
 % =========================================================================
 \section{Desktop Interface and Human-Computer Interaction}
@@ -329,31 +321,12 @@ Dynamic INT8 quantization reduces memory consumption by $\approx$ 88\% compared 
 % =========================================================================
 \section{Verification and Test Suite}
 % =========================================================================
-The TypoPilot repository incorporates a comprehensive unit and integration test suite executing under \texttt{pytest}:
+The default pytest suite uses simulated Windows controls and does not load pretrained weights. Use the second command to include neural grammar and tone model checks.
 
 \begin{lstlisting}[language=bash]
-============================= test session starts =============================
-platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0
-rootdir: D:\TypoPilot
-plugins: anyio-4.16.0
-collected 41 items
-
-tests\test_config.py ..                                                  [  4%]
-tests\test_correction_manager.py ....                                    [ 14%]
-tests\test_e2e_scenarios.py .....                                        [ 26%]
-tests\test_keyboard_manager.py ...                                       [ 34%]
-tests\test_sentence_corrector.py .......                                 [ 51%]
-tests\test_sentence_handling.py ..                                       [ 56%]
-tests\test_spell_checker.py ....                                         [ 65%]
-tests\test_startup_manager.py ..                                         [ 70%]
-tests\test_style_transfer.py ......                                      [ 85%]
-tests\test_text_handler.py ...                                           [ 92%]
-tests\test_ui.py ...                                                     [100%]
-
-============================= 41 passed in 97.11s =============================
+python -m pytest -q
+python -m pytest -q --run-neural
 \end{lstlisting}
-
-Every core functionality---including session invalidation, two-way cycling, boundary preservation, neural GEC, dynamic quantization, style rewriting, and keyboard loop prevention---is validated automatically.
 
 % =========================================================================
 \section{Operational Guide and Laptop Deployment}
@@ -389,9 +362,9 @@ start "" "%~dp0.venv\Scripts\pythonw.exe" "%~dp0main.py"
 \texttt{Fn + F2} & Next Suggestion & Corrects current typo; repeated presses cycle forward. \\
 \texttt{Shift + F2} & Previous Suggestion & Cycles backward to previously viewed candidate. \\
 \texttt{Esc} & Restore Original & Cancels cycling session and reverts to original typo. \\
-\texttt{Fn + F3} & Neural Grammar Fix & Repairs grammar, tenses, and agreements of selected text. \\
-\texttt{Fn + F5} & Professional Tone & Rewrites casual/informal draft into polite corporate English. \\
-\texttt{Fn + F4} & Instant Undo & Restores previous state before sentence/tone correction. \\
+\texttt{Ctrl + F2} & Neural Grammar Fix & Repairs grammar, tenses, and agreements of selected text. \\
+\texttt{Ctrl + Alt + F5} & Professional Tone & Rewrites casual/informal draft into polite corporate English. \\
+\texttt{Ctrl + Alt + Z} & Instant Undo & Restores the last TypoPilot edit at its verified position. \\
 \bottomrule
 \end{tabularx}
 \end{table}

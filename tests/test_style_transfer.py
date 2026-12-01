@@ -1,46 +1,14 @@
-"""Unit tests for Professional Tone & Style Transfer (Fn + F5).
-
-Covers:
-1. Local corporate template and etiquette transformations.
-2. Contractions, urgency indicators, and informal idiom conversions.
-3. INT8 Quantized Neural Style Transfer model.
-4. CorrectionManager integration (rewrite_tone, undo, status notifications).
-5. KeyboardManager hotkey triggers (F5 for tone, F4 for undo).
-"""
+"""Test local tone rules, engine routing, and optional neural quantization."""
 
 import time
-from typing import Optional
-from pynput.keyboard import Key
+import pytest
 
 from config import TypoPilotConfig
-from core.correction_manager import CorrectionManager
-from core.keyboard_manager import KeyboardManager
-from core.text_handler import DetectedWord, TextHandler
-from core.undo_manager import UndoManager
 from nlp.style_transfer import (
     LocalCorporateStyleTransfer,
     NeuralStyleTransfer,
     StyleTransferEngine,
 )
-
-
-class MockToneTextHandler(TextHandler):
-    """Mock text handler to test tone rewriting and undo without OS keystrokes."""
-
-    def __init__(self, selected_text: str = ""):
-        super().__init__()
-        self.selected_text = selected_text
-        self.replaced_texts = []
-        self.clipboard_backups = []
-
-    def get_selected_text(self):
-        return self.selected_text, "sentinel_backup"
-
-    def replace_selected_text(self, new_text: str, clipboard_backup: Optional[str] = None) -> bool:
-        self.replaced_texts.append(new_text)
-        self.clipboard_backups.append(clipboard_backup)
-        self.selected_text = new_text
-        return True
 
 
 def test_local_style_transfer_canonical_examples():
@@ -90,9 +58,10 @@ def test_local_style_transfer_rules_and_contractions():
     assert "need to" in casual_res
 
 
+@pytest.mark.neural
 def test_neural_style_transfer_quantization():
     """Verify that NeuralStyleTransfer loads with dynamic INT8 quantization on CPU."""
-    neural = NeuralStyleTransfer()
+    neural = NeuralStyleTransfer(use_gpu=False)
     assert neural.is_available() is True
 
     # Pre-warming should start background thread
@@ -115,8 +84,9 @@ def test_neural_style_transfer_quantization():
     print(f"Neural style transfer latency: {elapsed_ms:.2f} ms")
 
 
-def test_style_transfer_engine_hybrid():
+def test_style_transfer_engine_hybrid(monkeypatch):
     """Verify that StyleTransferEngine coordinates local rules and neural model."""
+    monkeypatch.setattr(NeuralStyleTransfer, "preload_async", lambda self: None)
     cfg = TypoPilotConfig()
     engine = StyleTransferEngine(cfg)
 
@@ -131,74 +101,3 @@ def test_style_transfer_engine_hybrid():
     # Empty text handling
     assert engine.transfer_tone("") == ""
     assert engine.transfer_tone("   ") == "   "
-
-
-def test_correction_manager_rewrite_tone_and_undo():
-    """Verify that rewrite_tone() updates selected text, records undo, and allows Fn+F4 restoration."""
-    cfg = TypoPilotConfig()
-    km = KeyboardManager(cfg)
-    mock_handler = MockToneTextHandler("hey send me the report asap i need it")
-    undo_mgr = UndoManager()
-
-    statuses = []
-
-    def status_callback(msg: str):
-        statuses.append(msg)
-
-    cm = CorrectionManager(
-        config=cfg,
-        keyboard_manager=km,
-        text_handler=mock_handler,
-        undo_manager=undo_mgr,
-    )
-    cm.status_notifier = status_callback
-
-    # 1. Trigger Tone Rewrite (Fn + F5)
-    cm.rewrite_tone()
-
-    assert len(mock_handler.replaced_texts) == 1
-    rewritten = mock_handler.replaced_texts[0]
-    assert "Could you please forward the report at your earliest convenience? It is urgently needed." == rewritten
-    assert "TONE REWRITTEN" in statuses
-
-    # Verify undo record exists
-    assert undo_mgr.peek_last_sentence() is not None
-    assert undo_mgr.peek_last_sentence().original_text == "hey send me the report asap i need it"
-
-    # 2. Trigger Undo (Fn + F4)
-    cm.handle_undo()
-
-    assert len(mock_handler.replaced_texts) == 2
-    assert mock_handler.replaced_texts[1] == "hey send me the report asap i need it"
-    assert "UNDO" in statuses
-
-
-def test_keyboard_manager_f5_f4_bindings():
-    """Verify that KeyboardManager recognizes F5 for tone and F4 for undo."""
-    cfg = TypoPilotConfig()
-    km = KeyboardManager(cfg)
-
-    triggered = []
-
-    km.on_tone_rewrite = lambda: triggered.append("tone")
-    km.on_sentence_correction = lambda: triggered.append("sentence")
-    km.on_undo = lambda: triggered.append("undo")
-
-    # Simulate F5 press
-    km._on_press(Key.f5)
-    time.sleep(0.05)
-    assert "tone" in triggered
-
-    # Reset keys and simulate F4 press
-    km._current_keys.clear()
-    km._busy = False
-    km._on_press(Key.f4)
-    time.sleep(0.05)
-    assert "undo" in triggered
-
-    # Reset keys and simulate F3 press
-    km._current_keys.clear()
-    km._busy = False
-    km._on_press(Key.f3)
-    time.sleep(0.05)
-    assert "sentence" in triggered

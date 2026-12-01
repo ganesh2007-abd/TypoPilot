@@ -26,11 +26,16 @@ class FloatingWidget(QWidget):
     pause_toggled = pyqtSignal(bool)   # Emits new enabled state (True=Active, False=Paused)
     settings_clicked = pyqtSignal()     # Emits when settings button is clicked
     quit_clicked = pyqtSignal()         # Emits when emergency stop/quit is clicked
+    badge_requested = pyqtSignal(str)
 
     def __init__(self, config: TypoPilotConfig, parent: QWidget | None = None):
         super().__init__(parent)
         self.config = config
         self._drag_pos = QPoint()
+        self._badge_timer = QTimer(self)
+        self._badge_timer.setSingleShot(True)
+        self._badge_timer.timeout.connect(lambda: self.update_status(self.config.enabled))
+        self.badge_requested.connect(self.show_badge, Qt.ConnectionType.QueuedConnection)
 
         # Window flags: Frameless, Always on Top, Tool window, Does NOT steal focus when clicked!
         self.setWindowFlags(
@@ -143,12 +148,15 @@ class FloatingWidget(QWidget):
 
     def show_badge(self, text: str, color: str = "#38bdf8", duration_ms: int = 2500) -> None:
         """Briefly displays an action badge (e.g. '[TONE REWRITTEN]') before reverting to regular status."""
+        if not self.config.enabled:
+            return
         self.status_label.setText(f"● {text}")
         self.status_label.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: bold;")
-        QTimer.singleShot(duration_ms, lambda: self.update_status(self.config.enabled))
+        self._badge_timer.start(duration_ms)
 
     def update_status(self, enabled: bool) -> None:
         """Updates colors and labels according to active/paused state."""
+        self._badge_timer.stop()
         if enabled:
             self.status_label.setText("● ACTIVE")
             self.status_label.setStyleSheet("color: #4ade80; font-size: 11px; font-weight: bold;")

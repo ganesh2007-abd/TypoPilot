@@ -54,15 +54,11 @@ class LocalRuleAndSpellingCorrector(BaseSentenceCorrector):
             (re.compile(r"\b(he|she|it)\s+don't\b", re.IGNORECASE), r"\1 doesn't"),
             (re.compile(r"\b(he|she|it)\s+have\b", re.IGNORECASE), r"\1 has"),
             (re.compile(r"\b(he|she|it)\s+do\b", re.IGNORECASE), r"\1 does"),
-            (re.compile(r"\b(he|she|it)\s+do\s+not\b", re.IGNORECASE), r"\1 does not"),
-            (re.compile(r"\b(he|she|it)\s+were\b", re.IGNORECASE), r"\1 was"),
             (re.compile(r"\b(he|she|it)\s+are\b", re.IGNORECASE), r"\1 is"),
 
-            # 3rd person singular negation + redundant plural verb (e.g. "does not likes" -> "does not like")
-            (re.compile(r"\b(he|she|it)\s+do\s+not\s+(\w+)s\b", re.IGNORECASE), r"\1 does not \2"),
-            (re.compile(r"\b(he|she|it)\s+does\s+not\s+(\w+)s\b", re.IGNORECASE), r"\1 does not \2"),
-            (re.compile(r"\b(he|she|it)\s+doesn't\s+(\w+)s\b", re.IGNORECASE), r"\1 doesn't \2"),
-            (re.compile(r"\b(he|she|it)\s+don't\s+(\w+)s\b", re.IGNORECASE), r"\1 doesn't \2"),
+            # Correct known inflections. Many valid verbs already end in s (e.g. miss, focus).
+            (re.compile(r"\b((?:he|she|it)\s+does(?:\s+not|n't)\s+)"
+                        r"(like|want|need|prefer|know|work|play|attend)s\b", re.IGNORECASE), r"\1\2"),
 
             # Plural pronouns + singular verb
             (re.compile(r"\b(they|we|you)\s+was\s+not\b", re.IGNORECASE), r"\1 were not"),
@@ -83,9 +79,8 @@ class LocalRuleAndSpellingCorrector(BaseSentenceCorrector):
             # Adverbial "everyday" vs adjective "every day"
             (re.compile(r"\b(college|school|work|classes|homework|chores|sports|tasks)\s+everyday\b", re.IGNORECASE), r"\1 every day"),
             (re.compile(r"\beveryday\b(?=\s*(?:and|[.!?]|$))", re.IGNORECASE), r"every day"),
-            (re.compile(r"\beveryday\s+and\s+attend\b", re.IGNORECASE), r"every day and attends"),
-            (re.compile(r"\bevery day\s+and\s+attend\b", re.IGNORECASE), r"every day and attends"),
-            (re.compile(r"\b(and)\s+attend\s+(classes|lectures|school)\b", re.IGNORECASE), r"\1 attends \2"),
+            (re.compile(r"\b((?:he|she|it)\s+goes\s+to\s+\w+\s+every day\s+and)\s+attend\b",
+                        re.IGNORECASE), r"\1 attends"),
         ]
 
     def correct_text(self, text: str) -> str:

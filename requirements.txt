@@ -9,7 +9,6 @@ PyQt6_sip>=13.11.0
 pywin32>=311
 comtypes>=1.4.16
 uiautomation>=2.0.29
-pyperclip>=1.11.0
 
 # Global Keyboard Hook
 pynput>=1.8.2
