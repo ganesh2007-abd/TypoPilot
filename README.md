@@ -4,7 +4,7 @@
 
 ![TypoPilot Architecture and Workflows](assets/typopilot_workflow_architecture.png)
 
-TypoPilot is a lightweight, background-running Windows desktop assistant designed to intelligently correct typos, repair complex grammatical errors, and transform casual or blunt drafts into polished corporate English across all third-party desktop applications (Microsoft Word, Google Chrome, WhatsApp Desktop, Notepad, Slack, etc.).
+TypoPilot is a Windows desktop assistant that corrects typos, repairs grammar, and rewrites drafts in supported text controls.
 
 Unlike traditional aggressive autocorrect systems, TypoPilot **never replaces text automatically** while you type. Correction is triggered strictly on your explicit command via global keyboard shortcuts, allowing you to cycle through alternative candidates forward and backward, perform neural grammar fixes, or rewrite text into polite professional tone with a single keypress.
 
@@ -45,9 +45,9 @@ TypoPilot includes an always-on-top, draggable desktop toolbar pill positioned a
     * `"talk to you later"` &rarr; `"I look forward to speaking with you soon."`
 * **Unified Instant Undo (`Ctrl + Alt + Z`):**
   * Press `Ctrl + Alt + Z` while the caret is immediately after the last correction, or while that corrected text is selected, to restore the original.
-* **Dual-Mode Quantized NLP Engine (Lightweight & Laptop-Optimized):**
-  * **Local Offline Engine:** Runs with zero latency on any typical laptop with < 35 MB RAM.
-  * **Quantized INT8 Transformers:** Features dynamic INT8 CPU quantization (< 100 MB weights, < 150 ms latency, total model memory < 280 MB) and asynchronous pre-warming on startup to guarantee zero cold-start lag.
+* **Local Rules and Optional Pretrained Models:**
+  * **Local rules** correct common spelling, grammar, and tone issues offline while the pretrained models load.
+  * **Pretrained models** load in the background. They use INT8 on supported CPUs, FP16 on available CUDA hardware, or FP32 when CPU quantization is unavailable. Speed and memory use depend on the selected model and hardware.
 
 ---
 
@@ -66,7 +66,7 @@ TypoPilot includes an always-on-top, draggable desktop toolbar pill positioned a
 
 ---
 
-Cycling and TypoPilot undo require the application to expose its text location through Windows UI Automation. In apps that only support clipboard selection, the first correction still works when the clipboard format is supported. Use the application's own Undo for those edits.
+Typing, pausing TypoPilot, or saving settings cancels a pending correction. Cycling and TypoPilot undo require Windows UI Automation text locations. In editors that only support clipboard selection, F2 operates at a caret and preserves an existing selection. Use the editor's Undo for edits made there. TypoPilot skips edits when it cannot preserve the current clipboard formats or when selected text exceeds 16,000 characters.
 
 ## Project Architecture
 
@@ -117,6 +117,8 @@ TypoPilot/
 
 ## Installation & Setup
 
+Use the toolbar's Quit button, the tray menu, or `stop.bat` to close TypoPilot. The stop script signals the TypoPilot instance in the current Windows session.
+
 ### Running on This Machine (or Laptop):
 ```bash
 # Double-click run.bat OR execute in terminal:
@@ -148,7 +150,7 @@ TypoPilot/
 
 ## Automated Verification & Testing
 
-Run the automated suite with the command below. Desktop integration tests simulate a Windows text control and clipboard.
+Run the automated suite with the command below. Desktop tests use a simulated clipboard and editor for paste and undo. Additional tests use a hidden native Windows Rich Edit control to check word detection and text location at document boundaries and around emoji.
 
 ```bash
 # Run the test suite:
@@ -156,6 +158,8 @@ pytest -v
 ```
 
 Run `pytest -v --run-neural` to include checks that require the pretrained model weights.
+
+Run `python -m benchmark.evaluator 3` for the bundled benchmark using local rules, or add `--neural` to load the pretrained models before timing. For a custom CSV, TSV, JSON, or Norvig word list, use the file path in place of `3`. Use `--kind word`, `--kind sentence`, or `--kind tone` if the format is ambiguous.
 
 ### Verified Test Cases:
 * **Word-Level Typos (`Fn + F2`):**

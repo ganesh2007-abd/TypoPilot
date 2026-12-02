@@ -24,9 +24,8 @@ class ContextRanker:
             self.sym_spell = sym_spell
         else:
             self.sym_spell = SymSpell(max_dictionary_edit_distance=2)
-            with importlib.resources.path(
-                "symspellpy", "frequency_dictionary_en_82_765.txt"
-            ) as dict_path:
+            words = importlib.resources.files("symspellpy") / "frequency_dictionary_en_82_765.txt"
+            with importlib.resources.as_file(words) as dict_path:
                 self.sym_spell.load_dictionary(str(dict_path), term_index=0, count_index=1)
 
         self._bigrams_loaded = False
@@ -40,11 +39,11 @@ class ContextRanker:
 
         def async_loader():
             try:
-                with importlib.resources.path(
-                    "symspellpy", "frequency_bigramdictionary_en_243_342.txt"
-                ) as bigram_path:
-                    self.sym_spell.load_bigram_dictionary(str(bigram_path), term_index=0, count_index=2)
-                self._bigrams_loaded = True
+                resource = importlib.resources.files("symspellpy") / "frequency_bigramdictionary_en_243_342.txt"
+                with importlib.resources.as_file(resource) as bigram_path:
+                    self._bigrams_loaded = self.sym_spell.load_bigram_dictionary(
+                        str(bigram_path), term_index=0, count_index=2,
+                    )
             except Exception as e:
                 print(f"[TypoPilot] Bigram load warning: {e}")
 
@@ -70,7 +69,7 @@ class ContextRanker:
 
         # Bigram context score
         bigram_boost = 0.0
-        if preceding_word:
+        if preceding_word and self._bigrams_loaded:
             bigram_term = f"{preceding_word.lower()} {candidate.word.lower()}"
             bigram_count = self.sym_spell.bigrams.get(bigram_term, 0)
             if bigram_count > 0:

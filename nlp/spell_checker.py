@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from config import TypoPilotConfig
-from nlp.candidate_generator import CandidateGenerator, CandidateItem
+from nlp.candidate_generator import CandidateGenerator
 from nlp.context_ranker import ContextRanker
 
 
@@ -39,11 +39,12 @@ class SpellChecker:
             A list of suggested replacement words (e.g. ['receive', 'relieve', ...])
         """
         limit = max_suggestions if max_suggestions is not None else self.config.max_suggestions
+        if limit < 1:
+            return []
 
         # 1. Generate candidates within edit distance
         candidates = self.generator.generate(
             word=word,
-            max_edit_distance=self.config.max_edit_distance,
             max_suggestions=limit * 2,  # Fetch slightly more to allow context re-ranking
         )
 
@@ -60,7 +61,7 @@ class SpellChecker:
         for c in candidates:
             if c.word not in seen:
                 seen.add(c.word)
-                unique_results.append(c.word)
+                unique_results.append(c.word.replace("'", "’") if "’" in word else c.word)
             if len(unique_results) >= limit:
                 break
 

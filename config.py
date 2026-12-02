@@ -6,9 +6,9 @@ Handles persistent application settings, keyboard shortcuts, and NLP engine para
 from __future__ import annotations
 
 import json
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
 # Default path for persistent settings
 CONFIG_FILE_PATH = Path(__file__).resolve().parent / "config.json"
@@ -56,30 +56,51 @@ class TypoPilotConfig:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if not isinstance(data, dict):
+                return cls()
             # Retain custom shortcuts from settings saved before the tone field was added.
             legacy_tone = data.get("tone_trigger_key")
             if isinstance(legacy_tone, str) and legacy_tone.strip().lower() not in ("", "f5"):
                 data.setdefault("tone_correction_shortcut", legacy_tone)
-            # Filter only known keys to avoid breaking on old/extra config keys
-            valid_keys = {k for k in cls.__dataclass_fields__.keys()}
-            filtered = {k: v for k, v in data.items() if k in valid_keys}
-            return cls(**filtered)
-        except Exception:
+            defaults = asdict(cls())
+            values = {
+                name: value
+                for name, default in defaults.items()
+                if type(value := data.get(name)) is type(default) and value != ""
+            }
+            bounds = {"max_edit_distance": (1, 3), "prefix_length": (2, 12), "max_suggestions": (1, 10)}
+            for name, (minimum, maximum) in bounds.items():
+                if not minimum <= values.get(name, defaults[name]) <= maximum:
+                    values.pop(name, None)
+            if values.get("prefix_length", defaults["prefix_length"]) <= values.get(
+                "max_edit_distance", defaults["max_edit_distance"],
+            ):
+                values.pop("prefix_length", None)
+            return cls(**values)
+        except (OSError, ValueError):
             # If corrupted, return default without crashing
             return cls()
 
     def save(self, file_path: Path | str = CONFIG_FILE_PATH) -> bool:
         """Saves current configuration to JSON file."""
+        path = Path(file_path)
+        temporary = None
         try:
-            path = Path(file_path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False,
+            ) as f:
+                temporary = Path(f.name)
                 json.dump(asdict(self), f, indent=4)
+                f.write("\n")
+            temporary.replace(path)
             return True
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             print(f"[TypoPilot] Error saving configuration: {e}")
             return False
-
-
-# Global default instance
-config = TypoPilotConfig.load()
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass

@@ -9,11 +9,13 @@ import sys
 import win32api
 import win32event
 import winerror
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from config import TypoPilotConfig
 from core.correction_manager import CorrectionManager
 from core.keyboard_manager import KeyboardManager
+from core.lifecycle import SHUTDOWN_EVENT_NAME
 from nlp.sentence_corrector import SentenceCorrector
 from nlp.spell_checker import SpellChecker
 from nlp.style_transfer import StyleTransferEngine
@@ -27,7 +29,7 @@ SINGLE_INSTANCE_MUTEX_NAME = "TypoPilot_SingleInstance_Mutex_Running"
 class TypoPilotApp:
     """Core application wrapper managing the background lifecycle."""
 
-    def __init__(self, qapp: QApplication):
+    def __init__(self, qapp: QApplication, shutdown_event):
         self.qapp = qapp
         self.config = TypoPilotConfig.load()
 
@@ -58,6 +60,11 @@ class TypoPilotApp:
         self.tray_manager.quit_requested.connect(self._on_quit)
 
         self.keyboard_manager.start()
+        self._shutdown_timer = QTimer(qapp)
+        self._shutdown_timer.timeout.connect(self._check_shutdown)
+        self._shutdown_timer.start(100)
+        self._shutdown_event = shutdown_event
+        qapp.aboutToQuit.connect(self.keyboard_manager.stop)
 
         # Show welcome notification on startup
         if self.config.tray_notifications:
@@ -120,11 +127,23 @@ class TypoPilotApp:
         if self.settings_window and self.settings_window.isVisible():
             self.settings_window.enabled_cb.setChecked(enabled)
 
+    def _check_shutdown(self) -> None:
+        if win32event.WaitForSingleObject(self._shutdown_event, 0) == win32event.WAIT_OBJECT_0:
+            self._on_quit()
+
     def _on_quit(self) -> None:
-        """Clean shutdown hook."""
+        """Stop accepting input and allow an in-progress clipboard restore to finish."""
+        if self.keyboard_manager.stopping:
+            return
+        self._shutdown_timer.stop()
         self.keyboard_manager.stop()
-        if hasattr(self, "floating_widget") and self.floating_widget:
-            self.floating_widget.close()
+        self._finish_shutdown()
+
+    def _finish_shutdown(self) -> None:
+        if self.keyboard_manager.is_busy:
+            QTimer.singleShot(50, self._finish_shutdown)
+            return
+        self.floating_widget.close()
         self.qapp.quit()
 
 
@@ -133,6 +152,7 @@ def main() -> int:
     # Enforce Single-Instance: Multiple simultaneous instances cause keyboard hook chaos
     mutex = win32event.CreateMutex(None, False, SINGLE_INSTANCE_MUTEX_NAME)
     if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
+        mutex.Close()
         print("[TypoPilot] An instance of TypoPilot is already running! Exiting duplicate.")
         # If launched by double-clicking run.bat, notify the user
         app = QApplication(sys.argv)
@@ -145,16 +165,19 @@ def main() -> int:
         )
         return 0
 
-    app = QApplication(sys.argv)
-    app.setApplicationName("TypoPilot")
-    app.setApplicationDisplayName("TypoPilot")
-
-    # Prevent app from terminating when individual dialogs close
-    app.setQuitOnLastWindowClosed(False)
-
-    pilot_app = TypoPilotApp(app)
-
-    return app.exec()
+    shutdown_event = None
+    try:
+        shutdown_event = win32event.CreateEvent(None, True, False, SHUTDOWN_EVENT_NAME)
+        app = QApplication(sys.argv)
+        app.setApplicationName("TypoPilot")
+        app.setApplicationDisplayName("TypoPilot")
+        app.setQuitOnLastWindowClosed(False)
+        pilot_app = TypoPilotApp(app, shutdown_event)
+        return app.exec()
+    finally:
+        if shutdown_event is not None:
+            shutdown_event.Close()
+        mutex.Close()
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable
 
 from config import TypoPilotConfig
@@ -14,6 +15,7 @@ from core.undo_manager import EditRecord, UndoManager
 from nlp.sentence_corrector import SentenceCorrector
 from nlp.spell_checker import SpellChecker
 from nlp.style_transfer import StyleTransferEngine
+from nlp.text_preprocessor import rewrite_lines
 
 
 @dataclass
@@ -64,12 +66,13 @@ class CorrectionManager:
         session = self._active_session
         return session is not None and time.monotonic() - session.last_active_time <= self.session_timeout
 
-    def _replace(self, target: TextTarget, replacement: str):
-        if not self.config.enabled:
+    def _replace(self, target: TextTarget, replacement: str, input_revision: int):
+        edit_allowed = partial(self.keyboard_manager.action_is_current, input_revision)
+        if not edit_allowed():
             return False, None
-        return self.text_handler.replace_text(target, replacement)
+        return self.text_handler.replace_text(target, replacement, edit_allowed)
 
-    def _cycle(self, step: int) -> bool:
+    def _cycle(self, step: int, input_revision: int) -> bool:
         session = self._active_session
         if not self.can_cancel or session is None:
             self._active_session = None
@@ -82,7 +85,7 @@ class CorrectionManager:
         index = (session.current_index + step) % len(session.candidates)
         replacement = session.replacement_at(index)
         if replacement != session.edit.replacement:
-            applied, location = self._replace(target, replacement)
+            applied, location = self._replace(target, replacement, input_revision)
             if not applied:
                 self._active_session = None
                 return True
@@ -96,9 +99,11 @@ class CorrectionManager:
         if not self.config.enabled:
             return
         with self._lock:
-            if self._cycle(1):
+            input_revision = self.keyboard_manager.action_revision
+            if self._cycle(1, input_revision):
                 return
-            detected = self.text_handler.detect_word_at_cursor()
+            selection_allowed = partial(self.keyboard_manager.action_is_current, input_revision)
+            detected = self.text_handler.detect_word_at_cursor(selection_allowed)
             if detected is None:
                 return
             target = detected.target
@@ -116,22 +121,21 @@ class CorrectionManager:
                 if not candidates:
                     return
                 replacement = target.text.replace(word, candidates[0], 1)
-                applied, location = self._replace(target, replacement)
-                if applied:
+                applied, location = self._replace(target, replacement, input_revision)
+                if applied and location is not None:
                     edit = EditRecord(target.text, replacement, location)
                     self.undo_manager.record(edit)
-                    if location is not None:
-                        self._active_session = ActiveSession(
-                            edit, word, candidates, last_active_time=time.monotonic(),
-                        )
+                    self._active_session = ActiveSession(
+                        edit, word, candidates, last_active_time=time.monotonic(),
+                    )
             finally:
                 if not applied and target.span is None:
-                    self.text_handler.release_fallback_selection(target.focus)
+                    self.text_handler.release_fallback_selection(target.focus, target.text, selection_allowed)
 
     def handle_prev_prediction(self) -> None:
         if self.config.enabled:
             with self._lock:
-                self._cycle(-1)
+                self._cycle(-1, self.keyboard_manager.action_revision)
 
     def handle_cancel_restore(self) -> None:
         if not self.config.enabled:
@@ -139,7 +143,7 @@ class CorrectionManager:
         with self._lock:
             session = self._active_session
             if session is not None and self.can_cancel and session.edit is self.undo_manager.peek_last():
-                self._undo_last()
+                self._undo_last(self.keyboard_manager.action_revision)
             self._active_session = None
 
     def handle_sentence_correction(self) -> None:
@@ -154,28 +158,33 @@ class CorrectionManager:
         if not self.config.enabled:
             return
         with self._lock:
+            input_revision = self.keyboard_manager.action_revision
+            edit_allowed = partial(self.keyboard_manager.action_is_current, input_revision)
+            if not edit_allowed():
+                return
             target = self.text_handler.get_selected_text()
             if target is None:
                 return
             try:
-                replacement = rewrite(target.text)
+                replacement = rewrite_lines(target.text, rewrite, should_continue=edit_allowed)
             except Exception as error:
                 print(f"[TypoPilot] {status} failed: {error}")
                 return
             if not replacement or replacement == target.text:
                 return
-            applied, location = self._replace(target, replacement)
+            applied, location = self._replace(target, replacement, input_revision)
             if applied:
                 self._active_session = None
-                self.undo_manager.record(EditRecord(target.text, replacement, location))
+                if location is not None:
+                    self.undo_manager.record(EditRecord(target.text, replacement, location))
                 self._notify(status)
 
-    def _undo_last(self) -> bool:
+    def _undo_last(self, input_revision: int) -> bool:
         edit = self.undo_manager.peek_last()
         if edit is None:
             return False
         target = self.text_handler.locate_edit(edit.location, edit.replacement)
-        if target is None or not self._replace(target, edit.original)[0]:
+        if target is None or not self._replace(target, edit.original, input_revision)[0]:
             return False
         self.undo_manager.pop_last()
         self._active_session = None
@@ -184,7 +193,7 @@ class CorrectionManager:
     def handle_undo(self) -> None:
         if self.config.enabled:
             with self._lock:
-                if self._undo_last():
+                if self._undo_last(self.keyboard_manager.action_revision):
                     self._notify("UNDO")
 
     def _notify(self, status: str) -> None:

@@ -101,3 +101,25 @@ def test_sentence_and_previous_bindings_do_not_trigger_the_bare_word_action(monk
     manager._on_release(Key.f2)
     manager._on_release(Key.ctrl_r)
     assert dispatched == []
+
+
+@pytest.mark.parametrize("interruption", ["typing", "pause_resume", "settings_save"])
+def test_queued_hotkey_expires_when_user_context_changes(monkeypatch, interruption):
+    manager = KeyboardManager(TypoPilotConfig())
+    queued, actions = [], []
+    monkeypatch.setattr(manager, "_trigger_callback", queued.append)
+    manager.on_word_correction_next = lambda: actions.append("correct")
+    assert manager._on_press(Key.f2)
+    assert manager._on_release(Key.f2)
+    if interruption == "typing":
+        manager._on_press(Key.left)
+        manager._on_release(Key.left)
+    elif interruption == "pause_resume":
+        manager.config.enabled = False
+        manager.reset_state()
+        manager.config.enabled = True
+        manager.reset_state()
+    else:
+        manager.reload_bindings()
+    queued.pop()()
+    assert actions == []

@@ -5,10 +5,10 @@ Provides the background Windows system tray icon, context menu, and status notif
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Optional
 from PyQt6.QtCore import QObject, pyqtSignal, Qt
 from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
-from PyQt6.QtWidgets import QMenu, QSystemTrayIcon, QApplication
+from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
 
 from config import TypoPilotConfig
 
@@ -79,7 +79,7 @@ class TrayManager(QObject):
         self.toggle_action = QAction("Active / Enabled", self.menu)
         self.toggle_action.setCheckable(True)
         self.toggle_action.setChecked(self.config.enabled)
-        self.toggle_action.toggled.connect(self._on_toggle_enabled)
+        self.toggle_action.triggered.connect(self._on_toggle_enabled)
         self.menu.addAction(self.toggle_action)
 
         self.menu.addSeparator()
@@ -130,4 +130,3 @@ class TrayManager(QObject):
     def _on_quit(self) -> None:
         """Gracefully quits the application."""
         self.quit_requested.emit()
-        QApplication.quit()

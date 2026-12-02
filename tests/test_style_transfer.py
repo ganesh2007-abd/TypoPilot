@@ -101,3 +101,52 @@ def test_style_transfer_engine_hybrid(monkeypatch):
     # Empty text handling
     assert engine.transfer_tone("") == ""
     assert engine.transfer_tone("   ") == "   "
+
+
+def test_tone_preserves_line_layout_and_uses_local_rules_while_loading(monkeypatch):
+    monkeypatch.setattr(NeuralStyleTransfer, "preload_async", lambda self: None)
+    engine = StyleTransferEngine(TypoPilotConfig())
+
+    def unexpected_model_call(text):
+        pytest.fail("The model is still loading")
+
+    monkeypatch.setattr(engine.neural_transfer, "transfer_tone", unexpected_model_call)
+    text = "  thanks a lot  \r\n\r\n\tDocument 45 is ready."
+    assert engine.transfer_tone(text) == "  Thank you very much for your assistance.  \r\n\r\n\tDocument 45 is ready."
+    assert engine.transfer_tone("thanks a lot\rnotice 45") == "Thank you very much for your assistance.\rNotice 45."
+
+
+def test_tone_rejects_neural_output_that_drops_a_number_or_negation(monkeypatch):
+    monkeypatch.setattr(NeuralStyleTransfer, "preload_async", lambda self: None)
+    engine = StyleTransferEngine(TypoPilotConfig())
+    monkeypatch.setattr(engine.neural_transfer, "is_ready", lambda: True)
+    monkeypatch.setattr(engine.neural_transfer, "transfer_tone", lambda text: "Authorize the payment.")
+    assert engine.transfer_tone("Do not authorize payment 45.") == "Do not authorize payment 45."
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("We were ready.", "We were ready."),
+    ("We're ready.", "We are ready."),
+    ("We’re ready.", "We are ready."),
+    ("tell me what changed", "Please let me know what changed."),
+    ("Do not send me the report.", "Do not send me the report."),
+    ("There is no problem with the draft.", "There is no problem with the draft."),
+    ("I can't come to the meeting tomorrow.", "I am unable to attend the meeting tomorrow."),
+    ("I'm busy today.", "I am unavailable today."),
+])
+def test_local_rules_respect_sentence_context(source, expected):
+    assert LocalCorporateStyleTransfer().transfer_tone(source) == expected
+
+
+@pytest.mark.parametrize(("source", "unsafe"), [
+    ("I cannot approve.", "I can approve."),
+    ("Move 10 from A and 20 from B.", "Move 20 from A and 10 from B."),
+    ("Use invoice A42.", "Use invoice A43."),
+    ("The budget is £50.", "The budget is $50."),
+])
+def test_neural_tone_keeps_negation_amounts_and_identifiers(monkeypatch, source, unsafe):
+    monkeypatch.setattr(NeuralStyleTransfer, "preload_async", lambda self: None)
+    engine = StyleTransferEngine(TypoPilotConfig())
+    monkeypatch.setattr(engine.neural_transfer, "is_ready", lambda: True)
+    monkeypatch.setattr(engine.neural_transfer, "transfer_tone", lambda text: unsafe)
+    assert engine.transfer_tone(source) == source

@@ -54,7 +54,8 @@ class MemoryRange:
             self.start = min(position, self.start)
 
     def GetText(self, length):
-        return self.editor.text[self.start:self.end]
+        end = self.end if length == -1 else min(self.end, self.start + length)
+        return self.editor.text[self.start:end]
 
     def GetAttributeValue(self, attr):
         return self.editor.read_only
@@ -129,6 +130,7 @@ def editor(monkeypatch):
         IsClipboardFormatAvailable=lambda format_id: format_id in clip.contents,
         GetClipboardData=lambda format_id: clip.contents[format_id],
         GetClipboardOwner=lambda: 10,
+        RegisterClipboardFormat=lambda format_name: 0xC002,
         GetClipboardSequenceNumber=lambda: clip.sequence,
         EmptyClipboard=lambda: clip.write({}),
         SetClipboardData=lambda format_id, data: clip.write({**clip.contents, format_id: data}),
@@ -155,6 +157,8 @@ def editor(monkeypatch):
             if Key.ctrl in self.keys:
                 if key == "v" and not doc.read_only:
                     replacement = clip.contents[text_format]
+                    if "\r" in doc.text and "\n" not in doc.text:
+                        replacement = replacement.replace("\r\n", "\r")
                     doc.set_document(doc.text[:start] + replacement + doc.text[end:], start + len(replacement))
                 elif key == "c" and start != end:
                     clip.write({text_format: doc.text[start:end]})

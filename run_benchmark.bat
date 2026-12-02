@@ -1,15 +1,7 @@
 @echo off
-title TypoPilot Accuracy Benchmark
+setlocal
 cd /d "%~dp0"
-echo ========================================================
-echo   Running TypoPilot Benchmark Evaluator...
-echo ========================================================
-echo.
-
-"%~dp0.venv\Scripts\python.exe" "%~dp0benchmark\evaluator.py" %*
-
-echo.
-echo ========================================================
-echo   Benchmark Complete!
-echo ========================================================
-pause
+"%~dp0.venv\Scripts\python.exe" -m benchmark.evaluator %*
+set "result=%errorlevel%"
+if "%~1"=="" pause
+exit /b %result%

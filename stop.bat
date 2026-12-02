@@ -1,18 +1,15 @@
 @echo off
-title Stop TypoPilot
+setlocal
 cd /d "%~dp0"
-echo ========================================================
-echo   Stopping all TypoPilot background processes...
-echo ========================================================
-echo.
+if exist "%~dp0.venv\Scripts\python.exe" goto venv
+where py >nul 2>nul
+if errorlevel 1 (
+    echo Python was not found. Create the virtual environment first.
+    exit /b 1
+)
+py -3 -m core.lifecycle
+exit /b %errorlevel%
 
-taskkill /F /IM pythonw.exe /T 2>nul
-taskkill /F /FI "WINDOWTITLE eq TypoPilot*" /T 2>nul
-
-echo.
-echo ========================================================
-echo   TypoPilot has been stopped completely!
-echo   Your keyboard is 100%% back to normal.
-echo ========================================================
-timeout /t 3
-exit
+:venv
+"%~dp0.venv\Scripts\python.exe" -m core.lifecycle
+exit /b %errorlevel%

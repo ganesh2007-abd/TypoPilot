@@ -1,6 +1,7 @@
 """Exercise selected-text corrections with the simulated Windows editor."""
 
 from config import TypoPilotConfig
+from pynput.keyboard import Key
 from tests.test_correction_manager import make_manager
 
 
@@ -48,3 +49,59 @@ def test_disabled_grammar_and_tone_never_modify_the_selection(editor):
     assert doc.text == "He go. hey"
     assert clip.contents == before
     assert clip.sequence == 0
+
+
+def test_rewrite_aborts_if_keyboard_input_occurs_during_inference(editor):
+    doc, _ = editor
+    doc.set_document("He go.", 0, 6)
+    manager = make_manager()
+
+    def rewrite_with_intervening_input(text):
+        manager.keyboard_manager._on_press(Key.left)
+        manager.keyboard_manager._on_release(Key.left)
+        return "He goes."
+
+    manager.sentence_corrector.correct_text = rewrite_with_intervening_input
+    manager.handle_sentence_correction()
+    assert doc.text == "He go."
+
+
+def test_pause_resume_cancels_remaining_lines_and_the_paste(editor):
+    doc, clip = editor
+    source = "He go.\r\nHe go again."
+    doc.set_document(source, 0, len(source))
+    manager = make_manager()
+    calls = []
+
+    def pause_then_resume(line):
+        calls.append(line)
+        for enabled in (False, True):
+            manager.config.enabled = enabled
+            manager.keyboard_manager.reset_state()
+        return "He goes."
+
+    manager.sentence_corrector.correct_text = pause_then_resume
+    manager.handle_sentence_correction()
+    assert calls == ["He go."]
+    assert doc.text == source
+    assert clip.sequence == 0
+
+
+def test_oversized_selection_is_never_partially_replaced(editor):
+    doc, clip = editor
+    text = "He go. " * 3000
+    doc.set_document(text, 0, len(text))
+    make_manager().handle_sentence_correction()
+    assert doc.text == text
+    assert clip.sequence == 0
+
+
+def test_rewrite_and_undo_in_a_carriage_return_editor(editor):
+    doc, _ = editor
+    original = "He go.\rNext line."
+    doc.set_document(original, 0, len(original))
+    manager = make_manager()
+    manager.handle_sentence_correction()
+    assert doc.text == "He goes.\rNext line."
+    manager.handle_undo()
+    assert doc.text == original

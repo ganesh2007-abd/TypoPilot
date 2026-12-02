@@ -73,6 +73,10 @@ class KeyboardManager:
         self._suppressed_keys = set()
         self._pending: tuple[frozenset, Callable, int] | None = None
         self._busy = False
+        self.stopping = False
+        self._input_revision = 0
+        self._dispatch_revision: int | None = None
+        self._dispatch_hwnd: int | None = None
         self.can_cancel: Callable[[], bool] = lambda: False
 
         self.on_word_correction_next = None
@@ -90,23 +94,51 @@ class KeyboardManager:
                 for action, field in _BINDINGS.items()
             }
             self._pending = None
+            self._input_revision += 1
 
     def start(self) -> None:
         if self._listener is not None and self._listener.is_alive():
             return
+        with self._lock:
+            self._current_keys.clear()
+            self._suppressed_keys.clear()
+        self.stopping = False
         self._listener = keyboard.Listener(win32_event_filter=self._win32_filter)
         self._listener.daemon = True
         self._listener.start()
 
     def stop(self) -> None:
+        self.stopping = True
         if self._listener is not None:
             self._listener.stop()
             self._listener = None
         self.reset_state()
 
+    @property
+    def is_busy(self) -> bool:
+        with self._lock:
+            return self._busy
+
+    @property
+    def input_revision(self) -> int:
+        with self._lock:
+            return self._input_revision
+
+    @property
+    def action_revision(self) -> int:
+        """Keep the original shortcut's revision through detection, inference, and paste."""
+        with self._lock:
+            return self._input_revision if self._dispatch_revision is None else self._dispatch_revision
+
     def reset_state(self) -> None:
         with self._lock:
             self._pending = None
+            self._input_revision += 1
+
+    def action_is_current(self, revision: int) -> bool:
+        with self._lock:
+            return (self.config.enabled and not self.stopping and revision == self._input_revision
+                    and (self._dispatch_hwnd is None or self._dispatch_hwnd == win32gui.GetForegroundWindow()))
 
     def _win32_filter(self, message, data):
         if data.flags & 0x12:  # Windows marks injected keystrokes in these two bits.
@@ -128,11 +160,12 @@ class KeyboardManager:
         if key is None:
             return False
         with self._lock:
+            self._input_revision += 1
             if raw_key in self._current_keys:
                 return raw_key in self._suppressed_keys
             self._current_keys.add(raw_key)
             self._pending = None
-            if not self.config.enabled or self._busy or key in _MODIFIERS.values():
+            if self.stopping or not self.config.enabled or self._busy or key in _MODIFIERS.values():
                 return False
             pressed = {normalize_key(item) for item in self._current_keys}
             for action, binding in self._hotkey_bindings.items():
@@ -166,9 +199,16 @@ class KeyboardManager:
                 binding, callback, hwnd = self._pending
                 if not any(normalize_key(key) in binding for key in self._current_keys):
                     self._pending = None
-                    if self.config.enabled and not self._busy and win32gui.GetForegroundWindow() == hwnd:
+                    if (self.config.enabled and not self.stopping and not self._busy
+                            and win32gui.GetForegroundWindow() == hwnd):
                         self._busy = True
-                        self._trigger_callback(callback)
+                        revision = self._dispatch_revision = self._input_revision
+                        self._dispatch_hwnd = hwnd
+
+                        def run_if_current():
+                            if self.action_is_current(revision):
+                                return callback()
+                        self._trigger_callback(run_if_current)
             return handled
 
     def _trigger_callback(self, callback: Callable) -> None:
@@ -179,5 +219,7 @@ class KeyboardManager:
             finally:
                 with self._lock:
                     self._busy = False
+                    self._dispatch_revision = None
+                    self._dispatch_hwnd = None
 
         threading.Thread(target=run, daemon=True).start()

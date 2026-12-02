@@ -67,6 +67,32 @@ def test_word_fallback_corrects_verified_selection_but_never_blindly_undos(edito
     manager.handle_undo()
     assert doc.text == "Please receive, please."
 
+
+def test_fallback_word_action_preserves_existing_selection(editor):
+    doc, _ = editor
+    doc.has_text_pattern = False
+    doc.set_document("Keep this selected", 5, 18)
+    make_manager().handle_next_prediction()
+    assert doc.selection == (5, 18)
+
+
+def test_fallback_edit_does_not_block_undo_in_another_editor(editor):
+    doc, _ = editor
+    manager = make_manager()
+    doc.set_document("recieve", 7)
+    manager.handle_next_prediction()
+    doc.has_text_pattern = False
+    doc.runtime_id = (2,)
+    doc.set_document("He go.", 0, 6)
+    manager.handle_sentence_correction()
+    assert doc.text == "He goes."
+    doc.has_text_pattern = True
+    doc.runtime_id = (1,)
+    doc.set_document("receive", 7)
+    manager.handle_undo()
+    assert doc.text == "recieve"
+
+
 def test_sentence_and_paragraph_corrections():
     """Scenario: User highlights sentence or multi-line paragraph and triggers Ctrl+F2."""
     cfg = TypoPilotConfig(sentence_correction_enabled=False)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from typing import Callable
 from uuid import uuid4
 
 import uiautomation as auto
@@ -16,6 +17,7 @@ _START = auto.TextPatternRangeEndpoint.Start
 _END = auto.TextPatternRangeEndpoint.End
 _CHAR = auto.TextUnit.Character
 _WORD = r"\w+(?:['’\-]\w+)*"
+_MAX_SELECTION = 16000
 Focus = tuple[int, tuple[int, ...]]
 
 
@@ -54,7 +56,11 @@ def split_word_and_punctuation(token: str) -> tuple[str, str, str]:
 
 
 def _comparable(text: str) -> str:
-    return text.replace("\r\n", "\n")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _utf16_units(text: str) -> int:
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 class TextHandler:
@@ -119,7 +125,7 @@ class TextHandler:
             and self._start_offset(target.span) == target.start
         )
 
-    def detect_word_at_cursor(self) -> DetectedWord | None:
+    def detect_word_at_cursor(self, edit_allowed: Callable[[], bool] = lambda: True) -> DetectedWord | None:
         try:
             focus, element = self._focused_control()
             if focus is None:
@@ -128,7 +134,7 @@ class TextHandler:
             if selection is not None:
                 return self._detect_uia_word(focus, selection)
             if self._can_use_fallback(element):
-                return self._detect_fallback_word(focus)
+                return self._detect_fallback_word(focus, edit_allowed)
             return None
         except Exception:
             return None
@@ -139,7 +145,8 @@ class TextHandler:
         before, after = selection.Clone(), selection.Clone()
         before_count = -before.MoveEndpointByUnit(_START, _CHAR, -80, waitTime=0)
         after_count = after.MoveEndpointByUnit(_END, _CHAR, 80, waitTime=0)
-        left, right = before.GetText(-1), after.GetText(-1)
+        # A native Rich Edit provider can return a null BSTR for an empty range.
+        left, right = before.GetText(-1) or "", after.GetText(-1) or ""
         nearby = left + right
         caret = len(left)
         last_word = None
@@ -159,11 +166,17 @@ class TextHandler:
             return None
 
         end = max(caret, word_end)
-        span = selection.Clone()
-        span.MoveEndpointByUnit(_START, _CHAR, word_start - caret, waitTime=0)
-        span.MoveEndpointByUnit(_END, _CHAR, end - caret, waitTime=0)
         exact = nearby[word_start:end]
-        if span.GetText(-1) != exact:
+        before_caret, after_caret = nearby[word_start:caret], nearby[caret:end]
+        for left_units, right_units in dict.fromkeys((
+            (len(before_caret), len(after_caret)), (_utf16_units(before_caret), _utf16_units(after_caret)),
+        )):
+            span = selection.Clone()
+            span.MoveEndpointByUnit(_START, _CHAR, -left_units, waitTime=0)
+            span.MoveEndpointByUnit(_END, _CHAR, right_units, waitTime=0)
+            if span.GetText(-1) == exact:
+                break
+        else:
             return None
 
         return DetectedWord(
@@ -172,7 +185,11 @@ class TextHandler:
             context_before=left[:word_start].strip(),
         )
 
-    def _detect_fallback_word(self, focus) -> DetectedWord | None:
+    def _detect_fallback_word(self, focus, edit_allowed) -> DetectedWord | None:
+        # Selecting a word would expand or displace an existing selection.
+        if (not edit_allowed() or self._copy_selection(focus) != "" or not edit_allowed()
+                or self._focused_control()[0] != focus):
+            return None
         with self.keyboard_controller.pressed(Key.ctrl, Key.shift):
             self.keyboard_controller.tap(Key.left)
         time.sleep(0.025)
@@ -182,11 +199,12 @@ class TextHandler:
             _, word, _ = split_word_and_punctuation(stripped)
             if re.fullmatch(_WORD, word) and any(char.isalpha() for char in word):
                 return DetectedWord(TextTarget(focus, text), word)
-        self.release_fallback_selection(focus)
+            self.release_fallback_selection(focus, text, edit_allowed)
         return None
 
-    def release_fallback_selection(self, focus: Focus) -> None:
-        if self._focused_control()[0] == focus:
+    def release_fallback_selection(self, focus: Focus, expected: str, edit_allowed: Callable[[], bool]) -> None:
+        if (edit_allowed() and self._copy_selection(focus) == expected and edit_allowed()
+                and self._focused_control()[0] == focus):
             self.keyboard_controller.tap(Key.right)
 
     def get_selected_text(self) -> TextTarget | None:
@@ -196,13 +214,13 @@ class TextHandler:
                 return None
             selection = self._get_selection(element)
             if selection is not None:
-                text = selection.GetText(-1)
-                if text.strip():
+                text = selection.GetText(_MAX_SELECTION + 1)
+                if len(text) <= _MAX_SELECTION and text.strip():
                     return TextTarget(focus, text, selection, selection, self._start_offset(selection))
                 return None
             if self._can_use_fallback(element):
                 text = self._copy_selection(focus)
-                if text and text.strip():
+                if text and len(text) <= _MAX_SELECTION and text.strip():
                     return TextTarget(focus, text)
         except Exception:
             pass
@@ -218,6 +236,8 @@ class TextHandler:
                     self.keyboard_controller.tap("c")
                 time.sleep(0.06)
                 # A copy that didn't happen leaves the sentinel in place.
+                if clipboard.sequence_number() == owned[0]:
+                    return ""  # The edit control supplied no selection.
                 copied, sequence = clipboard.read_text(focus[0])
                 if sequence is not None and sequence != owned[0]:
                     owned[0] = sequence
@@ -238,23 +258,45 @@ class TextHandler:
             selection = self._get_selection(element)
             if selection is None:
                 return None
-            span = selection.Clone()
+            normalized = _comparable(expected)
             if selection.Compare(self._end_caret(selection)):
-                span.MoveEndpointByUnit(_START, _CHAR, -len(expected), waitTime=0)
-                if _comparable(span.GetText(-1)) != _comparable(expected):
-                    # Providers may expose CRLF as either one or two character units.
-                    span = span.FindText(expected, backward=True, ignoreCase=False)
-                    if span is None or not selection.Compare(self._end_caret(span)):
-                        return None
-            actual = span.GetText(-1)
-            if _comparable(actual) == _comparable(expected) and self._start_offset(span) == location.start:
+                span = self._range_before_caret(selection, expected, normalized)
+                if span is None:
+                    return None
+            else:
+                span = selection.Clone()
+            actual = span.GetText(_MAX_SELECTION + 1)
+            if len(actual) > _MAX_SELECTION:
+                return None
+            if _comparable(actual) == normalized and self._start_offset(span) == location.start:
                 return TextTarget(focus, actual, selection, span, location.start)
         except Exception:
             pass
         return None
 
-    def replace_text(self, target: TextTarget, replacement: str) -> tuple[bool, EditLocation | None]:
+    def _range_before_caret(self, selection, expected: str, normalized: str):
+        # Text providers expose line breaks as CR, LF, or CRLF and may count them as one unit.
+        variants = dict.fromkeys((expected, normalized, normalized.replace("\n", "\r"),
+                                 normalized.replace("\n", "\r\n")))
+        # Some native controls count supplementary characters as two UTF-16 units.
+        lengths = {len(text) for text in variants} | {_utf16_units(text) for text in variants}
+        for length in sorted(lengths):
+            span = selection.Clone()
+            span.MoveEndpointByUnit(_START, _CHAR, -length, waitTime=0)
+            if _comparable(span.GetText(-1)) == normalized:
+                return span
+        for text in variants:
+            matched = span.FindText(text, backward=True, ignoreCase=False)
+            if matched is not None and selection.Compare(self._end_caret(matched)):
+                return matched
+        return None
+
+    def replace_text(
+        self, target: TextTarget, replacement: str, edit_allowed: Callable[[], bool],
+    ) -> tuple[bool, EditLocation | None]:
         """Replace a verified range, returning its location when the provider exposes one."""
+        if len(replacement) > _MAX_SELECTION or "\0" in replacement:
+            return False, None
         try:
             if not self._target_is_current(target):
                 return False, None
@@ -269,7 +311,7 @@ class TextHandler:
                 return False, None
 
             with clipboard.temporary_text(replacement) as owned:
-                if not self._target_is_current(target):
+                if not self._target_is_current(target) or not edit_allowed():
                     return False, None
                 if target.span is not None and not target.span.Select(waitTime=0):
                     return False, None
@@ -280,7 +322,7 @@ class TextHandler:
                     selected = self._get_selection(element)
                     if selected is None or not selected.Compare(target.span) or selected.GetText(-1) != target.text:
                         return False, None
-                if clipboard.sequence_number() != owned[0]:
+                if clipboard.sequence_number() != owned[0] or not edit_allowed():
                     return False, None
                 with self.keyboard_controller.pressed(Key.ctrl):
                     self.keyboard_controller.tap("v")

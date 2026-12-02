@@ -6,7 +6,9 @@ grammar correction. Supports Peter Norvig format (.txt), JSON, CSV, and TSV data
 
 from __future__ import annotations
 
+import argparse
 import csv
+import re
 import json
 import sys
 import time
@@ -24,91 +26,63 @@ from nlp.spell_checker import SpellChecker
 from nlp.style_transfer import StyleTransferEngine
 
 
-def parse_dataset_file(file_path: Path) -> Tuple[str, List[Dict]]:
-    """Universal dataset loader.
+def parse_dataset_file(file_path: Path, kind: str | None = None) -> Tuple[str, List[Dict]]:
+    """Load a validated set of word, sentence, or tone pairs."""
+    path = Path(file_path)
+    suffix = path.suffix.lower()
+    field_groups = {
+        "word": (("misspelled", "typo", "error"), ("correct", "word", "target")),
+        "sentence": (("input", "sentence", "original"), ("expected", "correct", "corrected")),
+    }
 
-    Supports:
-    1. Norvig colon format (.txt): 'correct: typo1 typo2 typo3'
-    2. JSON format (.json): [{'misspelled': '...', 'correct': '...'}, ...] or sentence pairs
-    3. CSV / TSV format (.csv, .tsv): 'typo,correct' or 'input\texpected'
-
-    Returns:
-        Tuple of (dataset_type, items_list) where dataset_type is 'word' or 'sentence'.
-    """
-    clean_path = str(file_path).strip().strip('"').strip("'")
-    path_obj = Path(clean_path)
-
-    if not path_obj.exists():
-        raise FileNotFoundError(f"Dataset file not found: {clean_path}")
-
-    # 1. JSON parsing
-    if path_obj.suffix.lower() == ".json":
-        with open(path_obj, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if not data:
-            return "word", []
-
-        sample = data[0]
-        if "input" in sample or "sentence" in sample:
-            items = []
-            for row in data:
-                inp = row.get("input") or row.get("sentence") or row.get("original", "")
-                exp = row.get("expected") or row.get("correct") or row.get("corrected", "")
-                items.append({"input": inp, "expected": exp})
-            if "tone" in str(path_obj).lower():
-                return "tone", items
-            return "sentence", items
+    if suffix == ".json":
+        with path.open(encoding="utf-8-sig") as file:
+            data = json.load(file)
+        if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
+            raise ValueError("JSON dataset must contain an array of objects")
+        if kind is None:
+            kind = "sentence" if data and any(key in data[0] for key in field_groups["sentence"][0]) else "word"
+            if kind == "sentence" and "tone" in path.stem.lower():
+                kind = "tone"
+        fields = field_groups["word" if kind == "word" else "sentence"]
+        if kind != "word":
+            fields = tuple(group + extra for group, extra in zip(fields, field_groups["word"]))
+        pairs = [
+            tuple(next((row[name] for name in group if name in row), None) for group in fields)
+            for row in data
+        ]
+    elif suffix in (".csv", ".tsv"):
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            pairs = [tuple(row) for row in csv.reader(file, delimiter="," if suffix == ".csv" else "	") if row]
+        if pairs:
+            header = tuple(cell.strip().lower() for cell in pairs[0])
+            for header_kind, fields in field_groups.items():
+                if len(header) == 2 and header[0] in fields[0] and header[1] in fields[1]:
+                    kind = kind or header_kind
+                    pairs.pop(0)
+                    break
+    else:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+        norvig_pattern = re.compile(r"([^:\s]+):\s+(\S.*)")
+        if lines and all(norvig_pattern.fullmatch(line) for line in lines):
+            pairs = []
+            for line in lines:
+                correct, _, typos = line.partition(":")
+                pairs.extend((typo, correct) for typo in typos.split())
+            kind = kind or "word"
         else:
-            items = []
-            for row in data:
-                misp = row.get("misspelled") or row.get("typo") or row.get("error", "")
-                corr = row.get("correct") or row.get("word") or row.get("target", "")
-                items.append({"misspelled": misp, "correct": corr})
-            return "word", items
+            pairs = [tuple(line.split()) for line in lines]
+            kind = kind or "word"
 
-    # 2. Text / CSV / TSV parsing
-    with open(path_obj, "r", encoding="utf-8", errors="ignore") as f:
-        lines = [line.strip() for line in f if line.strip()]
-
-    if not lines:
-        return "word", []
-
-    # Check if Peter Norvig format: 'target: typo1 typo2 ...'
-    has_colon_typos = any(":" in line and len(line.split(":", 1)[1].split()) >= 1 for line in lines[:5])
-    if has_colon_typos:
-        items = []
-        for line in lines:
-            if ":" not in line:
-                continue
-            target, typos = line.split(":", 1)
-            target = target.strip()
-            for t in typos.split():
-                items.append({"misspelled": t, "correct": target})
-        return "word", items
-
-    # Delimited CSV / TSV format
-    delimiter = "\t" if "\t" in lines[0] else ("," if "," in lines[0] else None)
-    if delimiter:
-        items = []
-        is_sentence = False
-        reader = csv.reader(lines, delimiter=delimiter)
-        for row in reader:
-            if len(row) >= 2:
-                col1, col2 = row[0].strip(), row[1].strip()
-                if len(col1.split()) > 2 or len(col2.split()) > 2:
-                    is_sentence = True
-                    items.append({"input": col1, "expected": col2})
-                else:
-                    items.append({"misspelled": col1, "correct": col2})
-        return ("sentence" if is_sentence else "word"), items
-
-    # Fallback space-separated: 'typo correct'
-    items = []
-    for line in lines:
-        parts = line.split()
-        if len(parts) >= 2:
-            items.append({"misspelled": parts[0], "correct": parts[1]})
-    return "word", items
+    for index, pair in enumerate(pairs, 1):
+        if len(pair) != 2 or any(not isinstance(value, str) or not value.strip() for value in pair):
+            raise ValueError(f"Invalid pair at data row {index} in {path.name}")
+    if not pairs:
+        raise ValueError(f"Dataset is empty: {path.name}")
+    if kind is None:
+        kind = "sentence" if any(len(value.split()) > 1 for pair in pairs for value in pair) else "word"
+    keys = ("misspelled", "correct") if kind == "word" else ("input", "expected")
+    return kind, [dict(zip(keys, (value.strip() for value in pair))) for pair in pairs]
 
 
 def evaluate_words(spell_checker: SpellChecker, items: List[Dict], dataset_name: str = "Custom") -> Dict[str, float]:
@@ -121,6 +95,7 @@ def evaluate_words(spell_checker: SpellChecker, items: List[Dict], dataset_name:
     top1 = 0
     top3 = 0
     top5 = 0
+    skipped_known_words = 0
     latencies = []
 
     print(f"\n[+] Running Word Spelling Benchmark: {dataset_name} ({total} test cases)...")
@@ -130,7 +105,11 @@ def evaluate_words(spell_checker: SpellChecker, items: List[Dict], dataset_name:
         target = item["correct"].lower()
 
         t0 = time.perf_counter()
-        suggestions = spell_checker.get_suggestions(misspelled, max_suggestions=5)
+        if spell_checker.is_correct(misspelled):
+            suggestions = [misspelled]
+            skipped_known_words += misspelled.lower() != target
+        else:
+            suggestions = spell_checker.get_suggestions(misspelled, max_suggestions=5)
         t1 = time.perf_counter()
 
         latencies.append((t1 - t0) * 1000.0)
@@ -162,10 +141,14 @@ def evaluate_words(spell_checker: SpellChecker, items: List[Dict], dataset_name:
     print(f" Top-1 Accuracy (1st suggestion):  {top1_acc:.2f}%  ({top1}/{total})")
     print(f" Top-3 Recall (In Top 3):          {top3_acc:.2f}%  ({top3}/{total})")
     print(f" Top-5 Recall (In Top 5):          {top5_acc:.2f}%  ({top5}/{total})")
+    print(f" Known words left unchanged:      {skipped_known_words}")
     print(f" Average Speed:                    {avg_latency:.2f} ms / word")
     print("=" * 65)
 
-    return {"total": total, "top1": top1_acc, "top3": top3_acc, "top5": top5_acc, "latency": avg_latency}
+    return {
+        "total": total, "top1": top1_acc, "top3": top3_acc, "top5": top5_acc,
+        "latency": avg_latency, "skipped_known_words": skipped_known_words,
+    }
 
 
 def evaluate_sentences(corrector: SentenceCorrector, items: List[Dict], dataset_name: str = "Custom") -> Dict[str, float]:
@@ -207,7 +190,7 @@ def evaluate_sentences(corrector: SentenceCorrector, items: List[Dict], dataset_
     print(f"     SENTENCE GRAMMAR RESULTS: {dataset_name.upper()}")
     print("=" * 65)
     print(f" Total Sentences Evaluated:        {total}")
-    print(f" Exact Match Accuracy:             {acc:.2f}%  ({exact_matches}/{total})")
+    print(f" Normalized Match:                  {acc:.2f}%  ({exact_matches}/{total})")
     print(f" Average Processing Speed:         {avg_latency:.2f} ms / sentence")
     print("=" * 65)
 
@@ -253,95 +236,67 @@ def evaluate_tone_transfer(style_transfer: StyleTransferEngine, items: List[Dict
     print(f"     PROFESSIONAL TONE RESULTS: {dataset_name.upper()}")
     print("=" * 65)
     print(f" Total Samples Evaluated:          {total}")
-    print(f" Exact Match Accuracy:             {acc:.2f}%  ({exact_matches}/{total})")
+    print(f" Normalized Match:                  {acc:.2f}%  ({exact_matches}/{total})")
     print(f" Average Processing Speed:         {avg_latency:.2f} ms / sentence")
     print("=" * 65)
 
     return {"total": total, "accuracy": acc, "latency": avg_latency}
 
 
-def main():
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Evaluate TypoPilot against bundled or custom datasets.")
+    parser.add_argument("dataset", nargs="?", help="suite number (1–5) or a dataset path")
+    parser.add_argument("--kind", choices=("word", "sentence", "tone"), help="override a custom dataset's inferred type")
+    parser.add_argument("--neural", action="store_true", help="load pretrained models before timing")
+    args = parser.parse_args(argv)
+
+    choice = args.dataset
+    if choice is None and sys.stdin.isatty():
+        print("1: Norvig 1 | 2: Norvig 2 | 3: Standard | 4: Combined | 5: Tone")
+        try:
+            choice = input("Choose a suite or enter a path [3]: ").strip().strip('"')
+        except EOFError:
+            pass
+    choice = choice or "3"
     base_dir = Path(__file__).resolve().parent
-    norvig1_file = base_dir / "norvig_testset1.txt"
-    norvig2_file = base_dir / "norvig_testset2.txt"
-    default_word_file = base_dir / "word_testset.json"
-    default_sentence_file = base_dir / "sentence_testset.json"
-    default_tone_file = base_dir / "tone_testset.json"
+    standard = [("word_testset.json", "word"), ("sentence_testset.json", "sentence"), ("tone_testset.json", "tone")]
+    suites = {
+        "1": [("norvig_testset1.txt", "word")],
+        "2": [("norvig_testset2.txt", "word")],
+        "3": standard,
+        "4": [("norvig_testset1.txt", "word"), ("norvig_testset2.txt", "word"), *standard],
+        "5": [("tone_testset.json", "tone")],
+    }
+    files = [(base_dir / name, kind) for name, kind in suites[choice]] if choice in suites else [(Path(choice), args.kind)]
+    try:
+        datasets = [(path.name, *parse_dataset_file(path, kind)) for path, kind in files]
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
 
-    print("=" * 65)
-    print("           TYPOPILOT UNIVERSAL BENCHMARK SUITE")
-    print("=" * 65)
+    cfg = TypoPilotConfig(sentence_correction_enabled=args.neural, tone_correction_enabled=args.neural)
+    kinds = {kind for _, kind, _ in datasets}
+    spell_checker = SpellChecker(cfg) if kinds & {"word", "sentence"} else None
+    corrector = SentenceCorrector(cfg, spell_checker) if "sentence" in kinds else None
+    style_transfer = StyleTransferEngine(cfg) if "tone" in kinds else None
+    if args.neural:
+        for engine in (corrector and corrector.neural_engine, style_transfer and style_transfer.neural_transfer):
+            if engine is not None and not engine.load_model():
+                parser.error(f"Could not load the requested neural model: {engine.model_name}")
 
-    # Check CLI argument (passed when file is dragged onto .bat or run from terminal)
-    file_arg: str | None = None
-    if len(sys.argv) > 1 and sys.argv[1].strip():
-        file_arg = sys.argv[1].strip().strip('"').strip("'")
-
-    if not file_arg:
-        print("\nSelect an evaluation option:")
-        print("  [1] Peter Norvig Gold Benchmark Set 1 (270 real human typos)")
-        print("  [2] Peter Norvig Gold Benchmark Set 2 (400 real human typos)")
-        print("  [3] Built-in Standard Suite (129 words + 15 sentences + 10 tone transfers)")
-        print("  [4] Full Combined Evaluation (Norvig 1 + Norvig 2 + Sentences + Tone)")
-        print("  [5] Professional Tone & Style Transfer Benchmark (10 tone transfers)")
-        print("  [Or] Drag and drop your downloaded file (.txt, .json, .csv) here")
-        print()
-        choice = input("Enter choice (1/2/3/4/5) or drag & drop file path [Default: 3]: ").strip().strip('"').strip("'")
-        if choice in ("1", "2", "3", "4", "5", ""):
-            file_arg = choice
+    print(f"TypoPilot benchmark mode: {'pretrained models' if args.neural else 'local rules'}")
+    if choice == "4":
+        combined = [item for _, kind, items in datasets if kind == "word" for item in items]
+        evaluate_words(spell_checker, combined, "Combined Word Sets")
+        datasets = [(name, kind, items) for name, kind, items in datasets if kind != "word"]
+    for name, kind, items in datasets:
+        if kind == "word":
+            evaluate_words(spell_checker, items, name)
+        elif kind == "sentence":
+            evaluate_sentences(corrector, items, name)
         else:
-            file_arg = choice
-
-    cfg = TypoPilotConfig()
-    spell_checker = SpellChecker(cfg)
-    corrector = SentenceCorrector(cfg, spell_checker)
-    style_transfer = StyleTransferEngine(cfg)
-
-    # Route based on choice or file path
-    if file_arg == "1":
-        dtype, items = parse_dataset_file(norvig1_file)
-        evaluate_words(spell_checker, items, "Peter Norvig Testset 1")
-    elif file_arg == "2":
-        dtype, items = parse_dataset_file(norvig2_file)
-        evaluate_words(spell_checker, items, "Peter Norvig Testset 2")
-    elif file_arg in ("3", ""):
-        # Default suite
-        dtype, word_items = parse_dataset_file(default_word_file)
-        evaluate_words(spell_checker, word_items, "Default Word Suite")
-        dtype, sent_items = parse_dataset_file(default_sentence_file)
-        evaluate_sentences(corrector, sent_items, "Default Grammar Suite")
-        if default_tone_file.exists():
-            dtype, tone_items = parse_dataset_file(default_tone_file)
-            evaluate_tone_transfer(style_transfer, tone_items, "Default Tone Transfer Suite")
-    elif file_arg == "4":
-        # All combined
-        dtype, n1_items = parse_dataset_file(norvig1_file)
-        dtype, n2_items = parse_dataset_file(norvig2_file)
-        dtype, def_items = parse_dataset_file(default_word_file)
-        combined_words = n1_items + n2_items + def_items
-        evaluate_words(spell_checker, combined_words, f"All Combined Word Sets ({len(combined_words)} words)")
-        dtype, sent_items = parse_dataset_file(default_sentence_file)
-        evaluate_sentences(corrector, sent_items, "Default Grammar Suite")
-        if default_tone_file.exists():
-            dtype, tone_items = parse_dataset_file(default_tone_file)
-            evaluate_tone_transfer(style_transfer, tone_items, "Default Tone Transfer Suite")
-    elif file_arg == "5":
-        dtype, tone_items = parse_dataset_file(default_tone_file)
-        evaluate_tone_transfer(style_transfer, tone_items, "Professional Tone Transfer Suite")
-    else:
-        # Custom user-provided file!
-        target_path = Path(file_arg)
-        if not target_path.exists():
-            print(f"\n[ERROR] File not found: {file_arg}")
-            return
-        dtype, items = parse_dataset_file(target_path)
-        if dtype == "tone":
-            evaluate_tone_transfer(style_transfer, items, target_path.name)
-        elif dtype == "sentence":
-            evaluate_sentences(corrector, items, target_path.name)
-        else:
-            evaluate_words(spell_checker, items, target_path.name)
+            evaluate_tone_transfer(style_transfer, items, name)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

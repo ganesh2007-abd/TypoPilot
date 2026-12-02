@@ -7,6 +7,8 @@ from typing import List, Optional
 import importlib.resources
 from symspellpy import SymSpell, Verbosity
 
+from nlp.text_preprocessor import clean_and_normalize
+
 
 @dataclass
 class CandidateItem:
@@ -35,15 +37,15 @@ class CandidateGenerator:
         if self._loaded:
             return
 
-        with importlib.resources.path(
-            "symspellpy", "frequency_dictionary_en_82_765.txt"
-        ) as dict_path:
-            self.sym_spell.load_dictionary(str(dict_path), term_index=0, count_index=1)
+        resource = importlib.resources.files("symspellpy") / "frequency_dictionary_en_82_765.txt"
+        with importlib.resources.as_file(resource) as dict_path:
+            if not self.sym_spell.load_dictionary(str(dict_path), term_index=0, count_index=1):
+                raise RuntimeError("Could not load the English spelling dictionary")
         self._loaded = True
 
     def is_known_word(self, word: str) -> bool:
         """Checks if a word is in the dictionary."""
-        return word.lower() in self.sym_spell.words
+        return clean_and_normalize(word).lower() in self.sym_spell.words
 
     def generate(
         self,
@@ -59,7 +61,7 @@ class CandidateGenerator:
             return []
 
         dist = max_edit_distance if max_edit_distance is not None else self.max_edit_distance
-        clean_word = word.lower()
+        clean_word = clean_and_normalize(word).lower()
 
         suggestions = self.sym_spell.lookup(
             clean_word,

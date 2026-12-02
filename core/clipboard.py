@@ -16,6 +16,7 @@ _MEMORY_FORMATS = {
 _REGISTERED_FORMATS = {
     "HTML Format", "Rich Text Format", "PNG", "UniformResourceLocatorW",
     "Chromium internal source URL", "ExcludeClipboardContentFromMonitorProcessing",
+    "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard",
 }
 
 
@@ -72,8 +73,13 @@ def temporary_text(text: str):
     try:
         with _open_clipboard(hwnd):
             backup = _snapshot()
+            exclude = clipboard.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing")
+            # CF_UNICODETEXT uses CRLF and ends at the first null.
+            if "\0" in text:
+                raise ValueError("A clipboard replacement cannot contain a null character")
+            text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
             try:
-                _write({win32con.CF_UNICODETEXT: text})
+                _write({win32con.CF_UNICODETEXT: text, exclude: b"\1"})
             except Exception:
                 _write(backup)
                 raise
@@ -82,7 +88,7 @@ def temporary_text(text: str):
             yield owned
         finally:
             with _open_clipboard(hwnd):
-                if sequence_number() == owned[0]:
+                if sequence_number() == owned[0] or clipboard.GetClipboardOwner() == hwnd:
                     _write(backup)
     finally:
         win32gui.DestroyWindow(hwnd)

@@ -44,8 +44,9 @@ def test_settings_persist_rebound_tone_and_undo_shortcuts(qapp, monkeypatch, tmp
     save = TypoPilotConfig.save
     monkeypatch.setattr(TypoPilotConfig, "save", lambda self: save(self, config_path))
     monkeypatch.setattr(StartupManager, "is_startup_enabled", lambda: False)
-    cfg = TypoPilotConfig()
+    cfg = TypoPilotConfig(max_edit_distance=1, prefix_length=2)
     window = SettingsWindow(cfg)
+    window.edit_distance_spin.setValue(3)
     window.tone_shortcut_input.setText("F8")
     window.undo_shortcut_input.setText("Ctrl+Shift+Z")
     window._on_save()
@@ -53,6 +54,7 @@ def test_settings_persist_rebound_tone_and_undo_shortcuts(qapp, monkeypatch, tmp
     saved = TypoPilotConfig.load(config_path)
     assert (saved.tone_correction_shortcut, saved.undo_shortcut) == ("F8", "Ctrl+Shift+Z")
     assert cfg == saved
+    assert saved.prefix_length > saved.max_edit_distance
 
 
 def test_floating_widget_initialization_and_toggle(qapp, monkeypatch):

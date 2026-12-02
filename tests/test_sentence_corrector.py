@@ -1,6 +1,7 @@
 """Unit tests for sentence-level grammar and spelling correction."""
 
 import time
+from types import SimpleNamespace
 import pytest
 from config import TypoPilotConfig
 from nlp.sentence_corrector import NeuralSentenceCorrector, SentenceCorrector
@@ -55,9 +56,27 @@ def test_preserve_sentence_meaning_and_punctuation():
         "She doesn't miss meetings.",
         "If she were here, we could start.",
         "We go to college every day and attend classes.",
+        "Does he go to school?",
+        "What should she do?",
     ):
         assert corrector.correct_text(sentence) == sentence
     assert corrector.correct_text("She do not likes apples.") == "She does not like apples."
+    assert corrector.correct_text("She don’t like apples.") == "She doesn’t like apples."
+    assert corrector.correct_text("  she go home.\t") == "  She goes home.\t"
+    for valid in ("Let it go.", "I saw it go into the tunnel.", "I suggest that he go home.",
+                  "He went to the U.S. yesterday.", "The API calls get_user_id()."):
+        assert corrector.correct_text(valid) == valid
+    assert corrector.correct_text("Email teh@example.com if she go home.") == "Email teh@example.com if she goes home."
+
+
+def test_neural_correction_cannot_drop_a_locally_fixed_auxiliary(monkeypatch):
+    cfg = TypoPilotConfig(sentence_correction_enabled=False)
+    checker = SimpleNamespace(is_correct=lambda word: True)
+    corrector = SentenceCorrector(cfg, checker)
+    cfg.sentence_correction_enabled = True
+    monkeypatch.setattr(corrector.neural_engine, "is_ready", lambda: True)
+    monkeypatch.setattr(corrector.neural_engine, "correct_text", lambda text: "They arrived at the station.")
+    assert corrector.correct_text("they has arrived at the station.") == "They have arrived at the station."
 
 
 @pytest.mark.neural
@@ -111,7 +130,10 @@ def test_quantization_and_cpu_latency():
 
 
 def test_async_prewarm_and_fallback(monkeypatch):
-    monkeypatch.setattr(NeuralSentenceCorrector, "load_model", lambda self: False)
+    def unavailable(self):
+        raise OSError("offline")
+
+    monkeypatch.setattr(NeuralSentenceCorrector, "_load_and_warm", unavailable)
     cfg = TypoPilotConfig(sentence_correction_enabled=False)
     checker = SpellChecker(cfg)
     corrector = SentenceCorrector(cfg, checker)

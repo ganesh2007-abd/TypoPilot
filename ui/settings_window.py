@@ -206,6 +206,7 @@ class SettingsWindow(QDialog):
             self.config,
             **shortcuts,
             max_edit_distance=self.edit_distance_spin.value(),
+            prefix_length=max(self.config.prefix_length, self.edit_distance_spin.value() + 1),
             max_suggestions=self.max_suggestions_spin.value(),
             case_sensitive_preservation=self.case_preservation_cb.isChecked(),
             sentence_correction_enabled=self.sentence_enabled_cb.isChecked(),
