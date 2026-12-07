@@ -31,20 +31,20 @@ TypoPilot includes an always-on-top, draggable desktop toolbar pill positioned a
   * Preserves punctuation, capitalization (Title Case, UPPERCASE, lowercase), and surrounding spacing.
 * **Two-Way Prediction Cycling:**
   * **Next Candidate (`Fn + F2`):** Cycles forward to the next ranked NLP candidate.
-  * **Previous Candidate (`Shift + F2`):** Cycles backward so you never lose a candidate if you cycle past it.
-  * **Restore Original (`Esc`):** Instantly cancels cycling and restores your original misspelled word.
-* **Neural Grammar Error Correction (`Ctrl + F2`):**
-  * Highlight a sentence or paragraph and press `Ctrl + F2`.
+  * **Previous Candidate (`F3`):** Cycles backward so you never lose a candidate if you cycle past it.
+  * **Restore Original (`F7`):** Instantly cancels cycling and restores your original misspelled word.
+* **Neural Grammar Error Correction (`F4`):**
+  * Highlight a sentence or paragraph and press `F4`.
   * Fixes complex grammatical restructuring, subject-verb disagreement (`He go` &rarr; `He goes`, `she do not likes` &rarr; `she does not like`, `They was` &rarr; `They were`, `I has` &rarr; `I have`, `She don't` &rarr; `She doesn't`), spelling mistakes, coordination, tenses, and sentence boundary casing.
-* **Professional Tone & Style Transfer (`Ctrl + Alt + F5`):**
-  * Highlight any casual, rough, or shorthand message and press `Ctrl + Alt + F5`.
+* **Professional Tone & Style Transfer (`F5`):**
+  * Highlight any casual, rough, or shorthand message and press `F5`.
   * Transforms informal drafts into polite, polished corporate/academic English:
     * `"hey send me the report asap i need it"` &rarr; `"Could you please forward the report at your earliest convenience? It is urgently needed."`
     * `"sorry cant come to meeting im busy"` &rarr; `"I apologize, but I am unable to attend the meeting due to a scheduling conflict."`
     * `"what is up bro"` &rarr; `"I hope you are doing well."`
     * `"talk to you later"` &rarr; `"I look forward to speaking with you soon."`
-* **Unified Instant Undo (`Ctrl + Alt + Z`):**
-  * Press `Ctrl + Alt + Z` while the caret is immediately after the last correction, or while that corrected text is selected, to restore the original.
+* **Unified Instant Undo (`F6`):**
+  * Press `F6` while the caret is immediately after the last correction, or while that corrected text is selected, to restore the original.
 * **Local Rules and Optional Pretrained Models:**
   * **Local rules** correct common spelling, grammar, and tone issues offline while the pretrained models load.
   * **Pretrained models** load in the background. They use INT8 on supported CPUs, FP16 on available CUDA hardware, or FP32 when CPU quantization is unavailable. Speed and memory use depend on the selected model and hardware.
@@ -56,11 +56,13 @@ TypoPilot includes an always-on-top, draggable desktop toolbar pill positioned a
 | Shortcut | Action | Description |
 | :--- | :--- | :--- |
 | **`Fn + F2` / `F2`** | Next Suggestion / Activate | Corrects word preceding the cursor; pressing repeatedly cycles forward through suggestions. |
-| **`Shift + F2`** | Previous Suggestion | Cycles backward to the previous suggestion. |
-| **`Esc`** | Restore Original | Instantly reverts all suggestions and restores your original typed word. |
-| **`Ctrl+F2`** | Neural Grammar Fix | Repairs grammar, tenses, agreements, and casing of highlighted text. |
-| **`Ctrl + Alt + F5`** | Professional Tone | Rewrites highlighted casual/informal draft into polite corporate English. |
-| **`Ctrl+Alt+Z`** | Instant Undo | Restores the last TypoPilot edit at its original location. |
+| **`F3`** | Previous Suggestion | Cycles backward to the previous suggestion. |
+| **`F7`** | Restore Original | Instantly reverts all suggestions and restores your original typed word. |
+| **`F4`** | Neural Grammar Fix | Repairs grammar, tenses, agreements, and casing of highlighted text. |
+| **`F5`** | Professional Tone | Rewrites highlighted casual/informal draft into polite corporate English. |
+| **`F6`** | Instant Undo | Restores the last TypoPilot edit at its original location. |
+
+On laptops with media keys, hold **Fn** while pressing any of F2–F7 if required by the keyboard.
 
 > **Note on Customizability:** All default keybindings can be customized to your own preferred keys or combinations via the Settings window (click **⚙** on the floating toolbar or system tray icon) or by editing `config.json`. Changes saved in Settings apply immediately. Restart TypoPilot after editing the file directly.
 
@@ -107,7 +109,7 @@ TypoPilot/
     ├── test_sentence_corrector.py # Grammar agreement and tense tests
     ├── test_style_transfer.py  # Professional tone and corporate rewrite tests
     ├── test_sentence_handling.py  # Selected text detection and replacement tests
-    ├── test_correction_manager.py # Cycling, session reset, and Esc restoration tests
+    ├── test_correction_manager.py # Cycling, session reset, and F7 restoration tests
     ├── test_startup_manager.py # Windows startup launcher tests
     ├── test_ui.py              # System tray icon and dialog tests
     └── test_e2e_scenarios.py   # Comprehensive end-to-end integration tests
@@ -168,14 +170,14 @@ Run `python -m benchmark.evaluator 3` for the bundled benchmark using local rule
   * `accomodate` &rarr; `accommodate`
   * `definately` &rarr; `definitely`
   * `seperate` &rarr; `separate`
-* **Sentence-Level Grammar & Agreement (`Ctrl + F2`):**
+* **Sentence-Level Grammar & Agreement (`F4`):**
   * *"He go to college everyday and attend classes regularly."* &rarr; **"He goes to college every day and attends classes regularly."**
   * *"it go well for me."* &rarr; **"It goes well for me."**
   * *"She don't like mathematics."* &rarr; **"She doesn't like mathematics."**
   * *"They was playing football."* &rarr; **"They were playing football."**
   * *"I has completed my assignment."* &rarr; **"I have completed my assignment."**
   * *"she do not likes apples."* &rarr; **"She does not like apples."**
-* **Professional Tone & Style Transfer (`Ctrl + Alt + F5`):**
+* **Professional Tone & Style Transfer (`F5`):**
   * *"hey send me the report asap i need it"* &rarr; **"Could you please forward the report at your earliest convenience? It is urgently needed."**
   * *"sorry cant come to meeting im busy"* &rarr; **"I apologize, but I am unable to attend the meeting due to a scheduling conflict."**
   * *"what is up bro"* &rarr; **"I hope you are doing well."**
@@ -185,7 +187,7 @@ Run `python -m benchmark.evaluator 3` for the bundled benchmark using local rule
   * Cursor moved backwards after typing an entire paragraph.
   * Capitalization preservation (`Recieve` &rarr; `Receive`, `RECIEVE` &rarr; `RECEIVE`).
   * Punctuation preservation (`recieve,` &rarr; `receive,`).
-  * Two-way prediction cycling forward (`Fn + F2`) and backward (`Shift + F2`).
-  * Instant undo (`Ctrl + Alt + Z` / `Esc`).
+  * Two-way prediction cycling forward (`Fn + F2`) and backward (`F3`).
+  * Instant undo (`F6` / `F7`).
   * Non-destructive clipboard preservation.
   * Privacy protection on password/secure input fields.

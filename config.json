@@ -3,10 +3,10 @@
     "start_with_windows": false,
     "tray_notifications": true,
     "word_correction_shortcut": "F2",
-    "word_correction_prev_shortcut": "Shift+F2",
-    "sentence_correction_shortcut": "Ctrl+F2",
-    "cancel_shortcut": "Esc",
-    "undo_shortcut": "Ctrl+Alt+Z",
+    "word_correction_prev_shortcut": "F3",
+    "sentence_correction_shortcut": "F4",
+    "cancel_shortcut": "F7",
+    "undo_shortcut": "F6",
     "max_edit_distance": 2,
     "prefix_length": 7,
     "max_suggestions": 5,
@@ -14,7 +14,7 @@
     "sentence_correction_enabled": true,
     "sentence_model_name": "Unbabel/gec-t5_small",
     "use_gpu_if_available": true,
-    "tone_correction_shortcut": "Ctrl+Alt+F5",
+    "tone_correction_shortcut": "F5",
     "tone_correction_enabled": true,
     "tone_model_name": "prithivida/informal_to_formal_styletransfer"
 }

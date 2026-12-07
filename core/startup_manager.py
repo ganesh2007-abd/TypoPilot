@@ -1,7 +1,3 @@
-"""Windows startup integration manager for TypoPilot.
-
-Manages automatic startup on Windows boot via user Startup folder.
-"""
 
 from __future__ import annotations
 
@@ -15,11 +11,9 @@ APP_NAME = "TypoPilot"
 
 
 class StartupManager:
-    """Manages Windows boot startup configuration without requiring administrator privileges."""
 
     @staticmethod
     def get_launcher() -> tuple[Path, Path]:
-        """Return the windowless interpreter and entry point as separate paths."""
         base_dir = Path(__file__).resolve().parent.parent
         venv_pythonw = base_dir / ".venv" / "Scripts" / "pythonw.exe"
         main_script = base_dir / "main.py"
@@ -32,7 +26,6 @@ class StartupManager:
 
     @staticmethod
     def get_startup_folder() -> Path:
-        """Returns the user's personal Windows Startup directory."""
         appdata = os.environ.get("APPDATA")
         if appdata:
             return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
@@ -44,7 +37,6 @@ class StartupManager:
 
     @classmethod
     def is_startup_enabled(cls) -> bool:
-        """Checks if TypoPilot is currently configured to start with Windows."""
         try:
             path = cls.get_startup_shortcut_path()
             return path.is_file() or path.with_suffix(".bat").is_file()
@@ -53,7 +45,6 @@ class StartupManager:
 
     @classmethod
     def set_startup(cls, enabled: bool) -> bool:
-        """Enables or disables automatic startup with Windows by managing user's startup folder."""
         try:
             path = cls.get_startup_shortcut_path()
             legacy = path.with_suffix(".bat")

@@ -1,4 +1,3 @@
-"""Unit tests for configuration manager."""
 
 import tempfile
 import json
@@ -17,7 +16,7 @@ def test_invalid_settings_fall_back_per_field(tmp_path):
     assert cfg.max_edit_distance == 3
     assert cfg.prefix_length == 7
     assert cfg.max_suggestions == 5
-    assert cfg.tone_correction_shortcut == "Ctrl+Alt+F5"
+    assert cfg.tone_correction_shortcut == "F5"
 
 
 def test_failed_save_leaves_previous_config_in_place(tmp_path, monkeypatch):
@@ -39,8 +38,8 @@ def test_default_config():
     cfg = TypoPilotConfig()
     assert cfg.enabled is True
     assert cfg.word_correction_shortcut == "F2"
-    assert cfg.sentence_correction_shortcut == "Ctrl+F2"
-    assert cfg.cancel_shortcut == "Esc"
+    assert cfg.sentence_correction_shortcut == "F4"
+    assert cfg.cancel_shortcut == "F7"
     assert cfg.max_edit_distance == 2
     assert cfg.max_suggestions == 5
 
@@ -49,7 +48,6 @@ def test_config_save_and_load():
     with tempfile.TemporaryDirectory() as tmp_dir:
         config_path = Path(tmp_dir) / "test_config.json"
 
-        # Create custom config
         cfg = TypoPilotConfig(
             enabled=False,
             word_correction_shortcut="F3",
@@ -58,7 +56,6 @@ def test_config_save_and_load():
         )
         assert cfg.save(config_path) is True
 
-        # Load back
         loaded = TypoPilotConfig.load(config_path)
         assert loaded.enabled is False
         assert loaded.word_correction_shortcut == "F3"

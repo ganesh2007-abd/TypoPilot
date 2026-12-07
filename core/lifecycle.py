@@ -1,4 +1,3 @@
-"""Signal the TypoPilot instance in the current Windows session."""
 
 import sys
 

@@ -1,7 +1,3 @@
-"""Settings window for TypoPilot.
-
-Provides a clean, compact settings dialog to configure shortcuts, NLP parameters, and general behavior.
-"""
 
 from __future__ import annotations
 
@@ -30,7 +26,6 @@ from core.startup_manager import StartupManager
 
 
 class SettingsWindow(QDialog):
-    """Compact settings dialog for TypoPilot."""
 
     settings_saved = pyqtSignal(TypoPilotConfig)
 
@@ -48,10 +43,8 @@ class SettingsWindow(QDialog):
     def _init_ui(self) -> None:
         main_layout = QVBoxLayout(self)
 
-        # Tabs for clean grouping
         tabs = QTabWidget(self)
 
-        # Tab 1: Shortcuts
         shortcuts_tab = QWidget()
         shortcuts_layout = QVBoxLayout(shortcuts_tab)
 
@@ -63,30 +56,29 @@ class SettingsWindow(QDialog):
         shortcuts_form.addRow("Next Prediction / Activate:", self.word_shortcut_input)
 
         self.word_prev_shortcut_input = QLineEdit()
-        self.word_prev_shortcut_input.setPlaceholderText("e.g. Shift+F2")
+        self.word_prev_shortcut_input.setPlaceholderText("e.g. F3")
         shortcuts_form.addRow("Previous Prediction:", self.word_prev_shortcut_input)
 
         self.sentence_shortcut_input = QLineEdit()
-        self.sentence_shortcut_input.setPlaceholderText("e.g. Ctrl+F2")
+        self.sentence_shortcut_input.setPlaceholderText("e.g. F4")
         shortcuts_form.addRow("Sentence Correction:", self.sentence_shortcut_input)
 
         self.tone_shortcut_input = QLineEdit()
-        self.tone_shortcut_input.setPlaceholderText("e.g. Ctrl+Alt+F5")
+        self.tone_shortcut_input.setPlaceholderText("e.g. F5")
         shortcuts_form.addRow("Professional Tone:", self.tone_shortcut_input)
 
         self.undo_shortcut_input = QLineEdit()
-        self.undo_shortcut_input.setPlaceholderText("e.g. Ctrl+Alt+Z")
+        self.undo_shortcut_input.setPlaceholderText("e.g. F6")
         shortcuts_form.addRow("Undo Last Correction:", self.undo_shortcut_input)
 
         self.cancel_shortcut_input = QLineEdit()
-        self.cancel_shortcut_input.setPlaceholderText("e.g. Esc")
+        self.cancel_shortcut_input.setPlaceholderText("e.g. F7")
         shortcuts_form.addRow("Restore Original Word:", self.cancel_shortcut_input)
 
         shortcuts_layout.addWidget(shortcuts_group)
         shortcuts_layout.addStretch()
         tabs.addTab(shortcuts_tab, "Shortcuts")
 
-        # Tab 2: NLP Settings
         nlp_tab = QWidget()
         nlp_layout = QVBoxLayout(nlp_tab)
 
@@ -124,7 +116,6 @@ class SettingsWindow(QDialog):
         nlp_layout.addStretch()
         tabs.addTab(nlp_tab, "NLP Engine")
 
-        # Tab 3: General Behavior
         general_tab = QWidget()
         general_layout = QVBoxLayout(general_tab)
 
@@ -146,7 +137,6 @@ class SettingsWindow(QDialog):
 
         main_layout.addWidget(tabs)
 
-        # Dialog Buttons (Save / Cancel)
         buttons_layout = QHBoxLayout()
         buttons_layout.addStretch()
 
@@ -162,7 +152,6 @@ class SettingsWindow(QDialog):
         main_layout.addLayout(buttons_layout)
 
     def load_values(self) -> None:
-        """Populates UI widgets with current configuration."""
         self.word_shortcut_input.setText(self.config.word_correction_shortcut)
         self.word_prev_shortcut_input.setText(self.config.word_correction_prev_shortcut)
         self.sentence_shortcut_input.setText(self.config.sentence_correction_shortcut)
@@ -183,7 +172,6 @@ class SettingsWindow(QDialog):
         self.notifications_cb.setChecked(self.config.tray_notifications)
 
     def _on_save(self) -> None:
-        """Persists values to config object and saves to disk."""
         fields = {
             "word_correction_shortcut": self.word_shortcut_input,
             "word_correction_prev_shortcut": self.word_prev_shortcut_input,

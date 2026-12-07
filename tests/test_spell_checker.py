@@ -1,4 +1,3 @@
-"""Unit tests for NLP spelling checker, candidate generation, and context ranking."""
 
 from types import SimpleNamespace
 
@@ -25,7 +24,6 @@ def test_core_test_words_correction():
     assert checker.is_correct("don’t")
     assert checker.get_suggestions("recieve", max_suggestions=0) == []
 
-    # Core required test cases from specification
     test_cases = {
         "recieve": "receive",
         "teh": "the",
@@ -44,7 +42,6 @@ def test_multiple_suggestions_cycling_support():
     cfg = TypoPilotConfig(max_suggestions=5)
     checker = SpellChecker(cfg)
 
-    # A typo that has multiple reasonable candidates (e.g. 'catt')
     suggestions = checker.get_suggestions("catt")
     assert len(suggestions) >= 2, "Should return multiple suggestions for cycling"
 
@@ -53,7 +50,6 @@ def test_context_aware_ranking():
     cfg = TypoPilotConfig()
     checker = SpellChecker(cfg)
 
-    # Context: "I will recieve" -> bigram "will receive" should be strongly boosted
     suggestions_with_context = checker.get_suggestions(
         word="recieve",
         context_before="I will",

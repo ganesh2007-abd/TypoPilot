@@ -1,11 +1,11 @@
-"""TypoPilot - Intelligent Desktop-Based NLP Assistant.
-
-Main entry point for the background application, floating desktop toolbar, and system tray.
-"""
 
 from __future__ import annotations
 
 import sys
+import logging
+import os
+from pathlib import Path
+from logging.handlers import RotatingFileHandler
 import win32api
 import win32event
 import winerror
@@ -27,23 +27,18 @@ SINGLE_INSTANCE_MUTEX_NAME = "TypoPilot_SingleInstance_Mutex_Running"
 
 
 class TypoPilotApp:
-    """Core application wrapper managing the background lifecycle."""
 
     def __init__(self, qapp: QApplication, shutdown_event):
         self.qapp = qapp
         self.config = TypoPilotConfig.load()
 
-        # Initialize System Tray
         self.tray_manager = TrayManager(self.config)
 
-        # Initialize Global Keyboard Listener
         self.keyboard_manager = KeyboardManager(self.config)
 
-        # Initialize Correction Manager (Word-level real-time NLP coordinator)
         self.correction_manager = CorrectionManager(self.config, self.keyboard_manager)
         self._engine_options = self._current_engine_options()
 
-        # Initialize Floating Draggable Desktop Toolbar
         self.floating_widget = FloatingWidget(self.config)
         self.correction_manager.status_notifier = self.floating_widget.badge_requested.emit
         self.floating_widget.pause_toggled.connect(self._on_status_changed)
@@ -51,10 +46,8 @@ class TypoPilotApp:
         self.floating_widget.quit_clicked.connect(self._on_quit)
         self.floating_widget.show()
 
-        # Settings window reference (created on demand)
         self.settings_window: SettingsWindow | None = None
 
-        # Wire up tray events
         self.tray_manager.settings_requested.connect(self.show_settings)
         self.tray_manager.status_changed.connect(self._on_status_changed)
         self.tray_manager.quit_requested.connect(self._on_quit)
@@ -66,7 +59,6 @@ class TypoPilotApp:
         self._shutdown_event = shutdown_event
         qapp.aboutToQuit.connect(self.keyboard_manager.stop)
 
-        # Show welcome notification on startup
         if self.config.tray_notifications:
             status = "active" if self.config.enabled else "paused"
             self.tray_manager.show_notification(
@@ -75,7 +67,6 @@ class TypoPilotApp:
             )
 
     def show_settings(self) -> None:
-        """Opens or brings to front the settings dialog."""
         if self.settings_window is None:
             self.settings_window = SettingsWindow(self.config)
             self.settings_window.settings_saved.connect(self._on_settings_saved)
@@ -87,7 +78,6 @@ class TypoPilotApp:
         self.settings_window.activateWindow()
 
     def _on_settings_saved(self, updated_config: TypoPilotConfig) -> None:
-        """Called when settings are updated and saved."""
         self.config = updated_config
         self.tray_manager.update_icon()
         self.floating_widget.update_status(self.config.enabled)
@@ -119,7 +109,6 @@ class TypoPilotApp:
         self._engine_options = options
 
     def _on_status_changed(self, enabled: bool) -> None:
-        """Called when enabled state is toggled from tray menu or floating toolbar."""
         self.config.enabled = enabled
         self.keyboard_manager.reset_state()
         self.tray_manager.update_icon()
@@ -132,7 +121,6 @@ class TypoPilotApp:
             self._on_quit()
 
     def _on_quit(self) -> None:
-        """Stop accepting input and allow an in-progress clipboard restore to finish."""
         if self.keyboard_manager.stopping:
             return
         self._shutdown_timer.stop()
@@ -148,13 +136,17 @@ class TypoPilotApp:
 
 
 def main() -> int:
-    """Main application execution function with Single-Instance Mutex protection."""
-    # Enforce Single-Instance: Multiple simultaneous instances cause keyboard hook chaos
+    log_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "TypoPilot"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        handlers=[RotatingFileHandler(log_dir / "typopilot.log", maxBytes=250000, backupCount=1, encoding="utf-8")],
+        level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s",
+    )
+    logging.getLogger(__name__).info("Starting TypoPilot")
     mutex = win32event.CreateMutex(None, False, SINGLE_INSTANCE_MUTEX_NAME)
     if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
         mutex.Close()
         print("[TypoPilot] An instance of TypoPilot is already running! Exiting duplicate.")
-        # If launched by double-clicking run.bat, notify the user
         app = QApplication(sys.argv)
         QMessageBox.information(
             None,

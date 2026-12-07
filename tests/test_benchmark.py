@@ -1,4 +1,3 @@
-"""Regression cases for benchmark inputs."""
 
 import pytest
 from types import SimpleNamespace

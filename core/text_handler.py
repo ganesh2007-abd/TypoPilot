@@ -1,9 +1,9 @@
-"""Read and replace text in the currently focused Windows control."""
 
 from __future__ import annotations
 
 import re
 import time
+import logging
 from dataclasses import dataclass
 from typing import Callable
 from uuid import uuid4
@@ -12,6 +12,7 @@ import uiautomation as auto
 from pynput.keyboard import Controller, Key
 
 from core import clipboard
+from core.text_input import type_unicode
 
 _START = auto.TextPatternRangeEndpoint.Start
 _END = auto.TextPatternRangeEndpoint.End
@@ -23,7 +24,6 @@ Focus = tuple[int, tuple[int, ...]]
 
 @dataclass
 class TextTarget:
-    """A snapshot for one operation. UI Automation ranges stay on its worker thread."""
 
     focus: Focus
     text: str
@@ -34,7 +34,6 @@ class TextTarget:
 
 @dataclass(frozen=True)
 class EditLocation:
-    """The exact start of a replacement in a specific control."""
 
     focus: Focus
     start: int
@@ -48,7 +47,6 @@ class DetectedWord:
 
 
 def split_word_and_punctuation(token: str) -> tuple[str, str, str]:
-    """Split a token such as '"recieved",' into a word and its surrounding marks."""
     match = re.fullmatch(rf"([^\w\s]*?)({_WORD})([^\w\s]*?)", token)
     if match:
         return match.group(1), match.group(2), match.group(3)
@@ -68,7 +66,6 @@ class TextHandler:
         self.keyboard_controller = Controller()
 
     def _focused_control(self):
-        """Reject password fields before inspecting text or sending keys."""
         try:
             element = auto.GetFocusedControl()
             if element and not element.IsPassword:
@@ -83,7 +80,6 @@ class TextHandler:
         return None, None
 
     def _get_selection(self, element):
-        """Return a single native range, or None when the provider has no selection."""
         pattern = element.GetPattern(auto.PatternId.TextPattern)
         ranges = pattern.GetSelection() if pattern is not None else None
         if ranges and len(ranges) != 1:
@@ -92,7 +88,6 @@ class TextHandler:
 
     @staticmethod
     def _can_use_fallback(element) -> bool:
-        # Ctrl+C in a non-editor can change state (for example, interrupt a terminal command).
         if element.ControlType != auto.ControlType.EditControl:
             return False
         value = element.GetPattern(auto.PatternId.ValuePattern)
@@ -100,7 +95,6 @@ class TextHandler:
 
     @staticmethod
     def _start_offset(span):
-        """Count provider text units from the start of the document."""
         prefix = span.Clone()
         prefix.MoveEndpointByRange(_END, span, _START, waitTime=0)
         return -prefix.MoveEndpointByUnit(_START, _CHAR, -2147483647, waitTime=0)
@@ -145,7 +139,6 @@ class TextHandler:
         before, after = selection.Clone(), selection.Clone()
         before_count = -before.MoveEndpointByUnit(_START, _CHAR, -80, waitTime=0)
         after_count = after.MoveEndpointByUnit(_END, _CHAR, 80, waitTime=0)
-        # A native Rich Edit provider can return a null BSTR for an empty range.
         left, right = before.GetText(-1) or "", after.GetText(-1) or ""
         nearby = left + right
         caret = len(left)
@@ -186,7 +179,6 @@ class TextHandler:
         )
 
     def _detect_fallback_word(self, focus, edit_allowed) -> DetectedWord | None:
-        # Selecting a word would expand or displace an existing selection.
         if (not edit_allowed() or self._copy_selection(focus) != "" or not edit_allowed()
                 or self._focused_control()[0] != focus):
             return None
@@ -235,9 +227,8 @@ class TextHandler:
                 with self.keyboard_controller.pressed(Key.ctrl):
                     self.keyboard_controller.tap("c")
                 time.sleep(0.06)
-                # A copy that didn't happen leaves the sentinel in place.
                 if clipboard.sequence_number() == owned[0]:
-                    return ""  # The edit control supplied no selection.
+                    return ""
                 copied, sequence = clipboard.read_text(focus[0])
                 if sequence is not None and sequence != owned[0]:
                     owned[0] = sequence
@@ -248,7 +239,6 @@ class TextHandler:
         return None
 
     def locate_edit(self, location: EditLocation | None, expected: str) -> TextTarget | None:
-        """Find an edit only when the same control and exact text location are active."""
         if location is None:
             return None
         try:
@@ -275,10 +265,8 @@ class TextHandler:
         return None
 
     def _range_before_caret(self, selection, expected: str, normalized: str):
-        # Text providers expose line breaks as CR, LF, or CRLF and may count them as one unit.
         variants = dict.fromkeys((expected, normalized, normalized.replace("\n", "\r"),
                                  normalized.replace("\n", "\r\n")))
-        # Some native controls count supplementary characters as two UTF-16 units.
         lengths = {len(text) for text in variants} | {_utf16_units(text) for text in variants}
         for length in sorted(lengths):
             span = selection.Clone()
@@ -294,17 +282,18 @@ class TextHandler:
     def replace_text(
         self, target: TextTarget, replacement: str, edit_allowed: Callable[[], bool],
     ) -> tuple[bool, EditLocation | None]:
-        """Replace a verified range, returning its location when the provider exposes one."""
         if len(replacement) > _MAX_SELECTION or "\0" in replacement:
             return False, None
         try:
             if not self._target_is_current(target):
+                logging.getLogger(__name__).info("Edit rejected: target changed before replacement")
                 return False, None
             location = None
             if target.span is not None:
                 if target.start is None:
                     return False, None
                 if target.span.GetAttributeValue(auto.TextAttributeId.IsReadOnlyAttribute) is True:
+                    logging.getLogger(__name__).info("Edit rejected: provider reports read-only")
                     return False, None
                 location = EditLocation(target.focus, target.start)
             elif self._copy_selection(target.focus) != target.text:
@@ -312,37 +301,74 @@ class TextHandler:
 
             with clipboard.temporary_text(replacement) as owned:
                 if not self._target_is_current(target) or not edit_allowed():
+                    logging.getLogger(__name__).info("Edit rejected: target or input changed after clipboard preparation")
                     return False, None
                 if target.span is not None and not target.span.Select(waitTime=0):
+                    logging.getLogger(__name__).info("Edit rejected: provider could not select range")
                     return False, None
                 if self._focused_control()[0] != target.focus:
+                    logging.getLogger(__name__).info("Edit rejected: focused control changed after selection")
                     return False, None
                 if target.span is not None:
                     _, element = self._focused_control()
                     selected = self._get_selection(element)
                     if selected is None or not selected.Compare(target.span) or selected.GetText(-1) != target.text:
+                        logging.getLogger(__name__).info("Edit rejected: selected range did not match original")
                         return False, None
                 if clipboard.sequence_number() != owned[0] or not edit_allowed():
+                    logging.getLogger(__name__).info("Edit rejected: clipboard ownership or input changed")
                     return False, None
                 with self.keyboard_controller.pressed(Key.ctrl):
                     self.keyboard_controller.tap("v")
                 if location is None:
                     time.sleep(0.08)
                 else:
-                    # Keep the paste text available until the target processes the input.
                     for _ in range(10):
                         if self.locate_edit(location, replacement) is not None:
                             break
                         time.sleep(0.02)
                     else:
+                        logging.getLogger(__name__).info("Paste delivered but replacement could not be verified")
                         return False, None
             return True, location
+        except clipboard.UnsupportedClipboardFormat:
+            logging.getLogger(__name__).info("Using Unicode insertion for unsupported clipboard format")
+            return self._replace_without_clipboard(target, replacement, edit_allowed)
         except Exception:
+            logging.getLogger(__name__).exception("Text replacement failed")
             return False, None
+
+    def _replace_without_clipboard(self, target, replacement, edit_allowed):
+        try:
+            if target.span is None or target.start is None or any(c in replacement for c in "\r\n\t"):
+                logging.getLogger(__name__).info("Unicode edit rejected: missing text range or control characters")
+                return False, None
+            if not edit_allowed() or not self._target_is_current(target):
+                logging.getLogger(__name__).info("Unicode edit rejected: stale target")
+                return False, None
+            if not target.span.Select(waitTime=0):
+                logging.getLogger(__name__).info("Unicode edit rejected: selection failed")
+                return False, None
+            focus, element = self._focused_control()
+            selected = self._get_selection(element) if focus == target.focus else None
+            if (selected is None or not selected.Compare(target.span)
+                    or selected.GetText(-1) != target.text or not edit_allowed()):
+                logging.getLogger(__name__).info("Unicode edit rejected: selected text or input changed")
+                return False, None
+            type_unicode(replacement)
+            location = EditLocation(target.focus, target.start)
+            for _ in range(10):
+                if self.locate_edit(location, replacement) is not None:
+                    return True, location
+                time.sleep(0.02)
+            logging.getLogger(__name__).info("Unicode text delivered but replacement could not be verified")
+        except Exception:
+            logging.getLogger(__name__).exception("Unicode insertion failed")
+            pass
+        return False, None
 
 
 def preserve_capitalization(original: str, candidate: str) -> str:
-    """Match the capitalization pattern of the original word."""
     if not original or not candidate:
         return candidate
     if original.isupper():

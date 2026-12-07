@@ -1,4 +1,3 @@
-"""Temporarily use the Windows clipboard without replacing newer clipboard data."""
 
 from contextlib import contextmanager
 import time
@@ -18,6 +17,9 @@ _REGISTERED_FORMATS = {
     "Chromium internal source URL", "ExcludeClipboardContentFromMonitorProcessing",
     "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard",
 }
+
+class UnsupportedClipboardFormat(ValueError):
+    pass
 
 
 def sequence_number() -> int:
@@ -44,17 +46,16 @@ def _snapshot():
     result = {}
     format_id = clipboard.EnumClipboardFormats(0)
     while format_id:
-        # Windows synthesizes CF_BITMAP when a device-independent bitmap exists.
         if format_id == win32con.CF_BITMAP and clipboard.IsClipboardFormatAvailable(win32con.CF_DIB):
             format_id = clipboard.EnumClipboardFormats(format_id)
             continue
         if format_id not in _MEMORY_FORMATS and (
             format_id < 0xC000 or clipboard.GetClipboardFormatName(format_id) not in _REGISTERED_FORMATS
         ):
-            raise ValueError("The clipboard contains a format TypoPilot cannot restore")
+            raise UnsupportedClipboardFormat("The clipboard contains a format TypoPilot cannot restore")
         data = clipboard.GetClipboardData(format_id)
         if not isinstance(data, (str, bytes)):
-            raise ValueError("The clipboard contains data TypoPilot cannot restore")
+            raise UnsupportedClipboardFormat("The clipboard contains data TypoPilot cannot restore")
         result[format_id] = data
         format_id = clipboard.EnumClipboardFormats(format_id)
     return result
@@ -68,13 +69,11 @@ def _write(formats):
 
 @contextmanager
 def temporary_text(text: str):
-    # A real owner is required for writing the clipboard after EmptyClipboard.
     hwnd = win32gui.CreateWindowEx(0, "Static", "", 0, 0, 0, 0, 0, win32con.HWND_MESSAGE, 0, 0, None)
     try:
         with _open_clipboard(hwnd):
             backup = _snapshot()
             exclude = clipboard.RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing")
-            # CF_UNICODETEXT uses CRLF and ends at the first null.
             if "\0" in text:
                 raise ValueError("A clipboard replacement cannot contain a null character")
             text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")

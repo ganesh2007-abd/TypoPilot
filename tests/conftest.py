@@ -1,4 +1,3 @@
-"""In-memory Windows text and clipboard providers used by desktop integration tests."""
 
 from types import SimpleNamespace
 

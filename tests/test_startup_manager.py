@@ -1,4 +1,3 @@
-"""Unit tests for Windows startup integration."""
 
 from uuid import uuid4
 
@@ -23,7 +22,6 @@ def test_startup_toggle(tmp_path, monkeypatch):
     legacy.write_text("@echo off\n")
     assert StartupManager.is_startup_enabled() is True
 
-    # Toggle to True
     res = StartupManager.set_startup(True)
     assert res is True
     assert StartupManager.is_startup_enabled() is True
@@ -35,7 +33,6 @@ def test_startup_toggle(tmp_path, monkeypatch):
     assert shortcut.TargetPath.lower() == str(executable).lower()
     assert shortcut.Arguments == f'"{script}"'
 
-    # Toggle to False
     res = StartupManager.set_startup(False)
     assert res is True
     assert StartupManager.is_startup_enabled() is False

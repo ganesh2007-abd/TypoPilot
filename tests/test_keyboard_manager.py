@@ -1,4 +1,3 @@
-"""Test exact chord matching, dispatch, and Windows keyboard event suppression."""
 
 from types import SimpleNamespace
 
@@ -32,7 +31,7 @@ class Suppressed(Exception):
 
 
 def test_configured_chord_suppresses_only_its_trigger_and_runs_after_release(monkeypatch):
-    cfg = TypoPilotConfig()
+    cfg = TypoPilotConfig(tone_correction_shortcut="Ctrl+Alt+F5")
     manager = KeyboardManager(cfg)
     callbacks = []
     monkeypatch.setattr(manager, "_trigger_callback", callbacks.append)
@@ -78,7 +77,7 @@ def test_configured_chord_suppresses_only_its_trigger_and_runs_after_release(mon
 
 
 def test_sentence_and_previous_bindings_do_not_trigger_the_bare_word_action(monkeypatch):
-    cfg = TypoPilotConfig()
+    cfg = TypoPilotConfig(word_correction_prev_shortcut="Shift+F2", sentence_correction_shortcut="Ctrl+F2")
     manager = KeyboardManager(cfg)
     dispatched = []
     monkeypatch.setattr(manager, "_trigger_callback", dispatched.append)
@@ -101,6 +100,24 @@ def test_sentence_and_previous_bindings_do_not_trigger_the_bare_word_action(monk
     manager._on_release(Key.f2)
     manager._on_release(Key.ctrl_r)
     assert dispatched == []
+
+
+@pytest.mark.parametrize(("key", "action"), [
+    (Key.f2, "word_correction_next"), (Key.f3, "word_correction_prev"),
+    (Key.f4, "sentence_correction"), (Key.f5, "tone_rewrite"),
+    (Key.f6, "undo"), (Key.f7, "cancel_restore"),
+])
+def test_function_key_defaults_dispatch_each_action_on_release(monkeypatch, key, action):
+    manager = KeyboardManager(TypoPilotConfig())
+    manager.can_cancel = lambda: True
+    queued, actions = [], []
+    monkeypatch.setattr(manager, "_trigger_callback", queued.append)
+    setattr(manager, f"on_{action}", lambda: actions.append(action))
+    assert manager._on_press(key)
+    assert queued == []
+    assert manager._on_release(key)
+    queued.pop()()
+    assert actions == [action]
 
 
 @pytest.mark.parametrize("interruption", ["typing", "pause_resume", "settings_save"])

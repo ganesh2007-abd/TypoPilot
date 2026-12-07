@@ -1,4 +1,3 @@
-"""Chronological undo history for edits across all TypoPilot actions."""
 
 from dataclasses import dataclass
 

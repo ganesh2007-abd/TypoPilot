@@ -1,10 +1,8 @@
-"""Bound local model inference and reject partial replacements."""
 
 import threading
 
 
 class PretrainedTextModel:
-    """Load and warm one model for both asynchronous and synchronous callers."""
 
     def __init__(self, model_name: str, use_gpu: bool, warmup_prompt: str):
         self.model_name = model_name
@@ -115,7 +113,6 @@ def generate_complete(model, tokenizer, prompt: str, device: str, max_output: in
     import torch
 
     input_limit = min(256, tokenizer.model_max_length)
-    # Keep one extra token so an oversized input can be rejected before generation.
     inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=input_limit + 1)
     if inputs.input_ids.shape[-1] > input_limit:
         return None

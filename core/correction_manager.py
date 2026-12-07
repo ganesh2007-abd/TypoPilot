@@ -1,9 +1,9 @@
-"""Coordinate word suggestions, grammar and tone corrections, and undo."""
 
 from __future__ import annotations
 
 import threading
 import time
+import logging
 from dataclasses import dataclass
 from functools import partial
 from typing import Callable
@@ -69,6 +69,7 @@ class CorrectionManager:
     def _replace(self, target: TextTarget, replacement: str, input_revision: int):
         edit_allowed = partial(self.keyboard_manager.action_is_current, input_revision)
         if not edit_allowed():
+            logging.getLogger(__name__).info("Edit cancelled before text handler: input or foreground changed")
             return False, None
         return self.text_handler.replace_text(target, replacement, edit_allowed)
 
@@ -105,12 +106,14 @@ class CorrectionManager:
             selection_allowed = partial(self.keyboard_manager.action_is_current, input_revision)
             detected = self.text_handler.detect_word_at_cursor(selection_allowed)
             if detected is None:
+                self._notify("NO EDITABLE WORD")
                 return
             target = detected.target
             word = detected.raw_word
             applied = False
             try:
                 if self.spell_checker.is_correct(word):
+                    self._notify("WORD ALREADY KNOWN")
                     return
                 candidates = self.spell_checker.get_suggestions(
                     word, context_before=detected.context_before, max_suggestions=self.config.max_suggestions,
@@ -119,6 +122,7 @@ class CorrectionManager:
                     candidates = [preserve_capitalization(word, item) for item in candidates]
                 candidates = list(dict.fromkeys(item for item in candidates if item != word))
                 if not candidates:
+                    self._notify("NO SUGGESTIONS")
                     return
                 replacement = target.text.replace(word, candidates[0], 1)
                 applied, location = self._replace(target, replacement, input_revision)
@@ -128,6 +132,9 @@ class CorrectionManager:
                     self._active_session = ActiveSession(
                         edit, word, candidates, last_active_time=time.monotonic(),
                     )
+                    self._notify("WORD CORRECTED")
+                elif not applied:
+                    self._notify("EDIT SKIPPED")
             finally:
                 if not applied and target.span is None:
                     self.text_handler.release_fallback_selection(target.focus, target.text, selection_allowed)
@@ -164,6 +171,7 @@ class CorrectionManager:
                 return
             target = self.text_handler.get_selected_text()
             if target is None:
+                self._notify("SELECT TEXT FIRST")
                 return
             try:
                 replacement = rewrite_lines(target.text, rewrite, should_continue=edit_allowed)
@@ -171,6 +179,7 @@ class CorrectionManager:
                 print(f"[TypoPilot] {status} failed: {error}")
                 return
             if not replacement or replacement == target.text:
+                self._notify("NO CHANGES")
                 return
             applied, location = self._replace(target, replacement, input_revision)
             if applied:
@@ -178,6 +187,8 @@ class CorrectionManager:
                 if location is not None:
                     self.undo_manager.record(EditRecord(target.text, replacement, location))
                 self._notify(status)
+            else:
+                self._notify("EDIT SKIPPED")
 
     def _undo_last(self, input_revision: int) -> bool:
         edit = self.undo_manager.peek_last()
@@ -197,5 +208,6 @@ class CorrectionManager:
                     self._notify("UNDO")
 
     def _notify(self, status: str) -> None:
+        logging.getLogger(__name__).info("Correction status=%s", status)
         if self.status_notifier:
             self.status_notifier(status)

@@ -94,9 +94,9 @@
 
 Unlike conventional autocorrect mechanisms that aggressively disrupt active typing through unsolicited text replacement, TypoPilot operates strictly on explicit user command via global keyboard shortcuts. It incorporates a tri-tier NLP architecture:
 \begin{enumerate}[noitemsep]
-    \item \textbf{Word Typo Correction (\texttt{Fn + F2}):} High-throughput Symmetric Delete spelling correction combined with bigram context re-ranking and two-way candidate cycling (\texttt{F2} / \texttt{Shift + F2}).
-    \item \textbf{Neural Grammar Error Correction (\texttt{Ctrl + F2}):} Quantized Sequence-to-Sequence Transformer models running dynamic INT8 quantization on CPU ($<$ 100~MB RAM, sub-150~ms latency) for correcting complex tense disagreement and syntactic structures.
-    \item \textbf{Professional Tone Transfer (\texttt{Ctrl + Alt + F5}):} Deep sequence-to-sequence style transfer model paired with a high-precision corporate etiquette engine that transforms informal or blunt drafts into polished, polite corporate English.
+    \item \textbf{Word Typo Correction (\texttt{Fn + F2}):} High-throughput Symmetric Delete spelling correction combined with bigram context re-ranking and two-way candidate cycling (\texttt{F2} / \texttt{F3}).
+    \item \textbf{Neural Grammar Error Correction (\texttt{F4}):} Quantized Sequence-to-Sequence Transformer models running dynamic INT8 quantization on CPU ($<$ 100~MB RAM, sub-150~ms latency) for correcting complex tense disagreement and syntactic structures.
+    \item \textbf{Professional Tone Transfer (\texttt{F5}):} Deep sequence-to-sequence style transfer model paired with a high-precision corporate etiquette engine that transforms informal or blunt drafts into polished, polite corporate English.
 \end{enumerate}
 
 To guarantee seamless execution on standard client laptops without dedicated GPUs, both deep learning models are dynamically quantized (INT8 on CPU), keeping total memory consumption under 280~MB and cold-start latency at zero via background daemon pre-warming. The test suite covers the correction engines and simulates the Windows editor and clipboard for desktop integration checks.
@@ -145,13 +145,13 @@ TypoPilot captures the token immediately preceding the caret using Windows UI Au
     \item \textbf{Two-Way Cycling Session:}
     \begin{itemize}
         \item \textbf{\texttt{F2} (Next):} Advances to the next ranked candidate.
-        \item \textbf{\texttt{Shift + F2} (Previous):} Steps backwards to the previous candidate.
-        \item \textbf{\texttt{Esc}:} Immediately terminates the session and restores the original typo.
+        \item \textbf{\texttt{F3} (Previous):} Steps backwards to the previous candidate.
+        \item \textbf{\texttt{F7}:} Immediately terminates the session and restores the original typo.
     \end{itemize}
     \item \textbf{Session Invalidation Guard:} If the user navigates the cursor to a different word, the cycling session expires immediately to prevent replacing the wrong token.
 \end{itemize}
 
-\subsection{Quantized Neural Grammar Error Correction (\texttt{Ctrl + F2})}
+\subsection{Quantized Neural Grammar Error Correction (\texttt{F4})}
 Simple rule-based correctors cannot repair nuanced grammatical agreement errors. TypoPilot integrates a sequence-to-sequence transformer model fine-tuned for GEC (\texttt{Unbabel/gec-t5\_small} / \texttt{vennify/t5-base-grammar-correction}).
 
 \subsubsection{Dynamic INT8 Quantization}
@@ -175,9 +175,9 @@ def _warmup(self) -> None:
         self._model.generate(**inputs, max_length=16, num_beams=1)
     self._is_warmed_up = True
 \end{lstlisting}
-When the user subsequently presses \texttt{Ctrl + F2}, the weights, memory buffers, and inference kernels are already primed in memory.
+When the user subsequently presses \texttt{F4}, the weights, memory buffers, and inference kernels are already primed in memory.
 
-\subsection{Professional Tone and Style Transfer (\texttt{Ctrl + Alt + F5})}
+\subsection{Professional Tone and Style Transfer (\texttt{F5})}
 \label{sec:tone}
 For professional correspondence, TypoPilot introduces a sequence-to-sequence style transfer engine capable of transforming casual, blunt, or shorthand drafts into polite corporate English.
 
@@ -214,8 +214,8 @@ The engine uses a two-stage hybrid pipeline:
 \end{tabularx}
 \end{table}
 
-\subsection{Unified Undo History (\texttt{Ctrl + Alt + Z})}
-All modifications applied by TypoPilot (word replacements, sentence corrections, and tone transformations) are recorded in an in-memory stack managed by \texttt{UndoManager}. Pressing \texttt{Ctrl + Alt + Z} restores the most recent edit if the same control and corrected span are still active. Clipboard-only edits can be undone using the host application.
+\subsection{Unified Undo History (\texttt{F6})}
+All modifications applied by TypoPilot (word replacements, sentence corrections, and tone transformations) are recorded in an in-memory stack managed by \texttt{UndoManager}. Pressing \texttt{F6} restores the most recent edit if the same control and corrected span are still active. Clipboard-only edits can be undone using the host application.
 
 % =========================================================================
 \section{Desktop Interface and Human-Computer Interaction}
@@ -360,11 +360,11 @@ start "" "%~dp0.venv\Scripts\pythonw.exe" "%~dp0main.py"
 \textbf{Shortcut} & \textbf{Action} & \textbf{Description} \\
 \midrule
 \texttt{Fn + F2} & Next Suggestion & Corrects current typo; repeated presses cycle forward. \\
-\texttt{Shift + F2} & Previous Suggestion & Cycles backward to previously viewed candidate. \\
-\texttt{Esc} & Restore Original & Cancels cycling session and reverts to original typo. \\
-\texttt{Ctrl + F2} & Neural Grammar Fix & Repairs grammar, tenses, and agreements of selected text. \\
-\texttt{Ctrl + Alt + F5} & Professional Tone & Rewrites casual/informal draft into polite corporate English. \\
-\texttt{Ctrl + Alt + Z} & Instant Undo & Restores the last TypoPilot edit at its verified position. \\
+\texttt{F3} & Previous Suggestion & Cycles backward to previously viewed candidate. \\
+\texttt{F7} & Restore Original & Cancels cycling session and reverts to original typo. \\
+\texttt{F4} & Neural Grammar Fix & Repairs grammar, tenses, and agreements of selected text. \\
+\texttt{F5} & Professional Tone & Rewrites casual/informal draft into polite corporate English. \\
+\texttt{F6} & Instant Undo & Restores the last TypoPilot edit at its verified position. \\
 \bottomrule
 \end{tabularx}
 \end{table}

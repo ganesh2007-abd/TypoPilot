@@ -1,4 +1,3 @@
-"""Unit tests for text detection, casing preservation, and word boundary splitting."""
 
 import ctypes
 import pytest
@@ -36,25 +35,21 @@ def test_native_rich_edit_word_and_location_at_document_edges(text, caret, word)
 
 
 def test_split_word_and_punctuation():
-    # Plain word
     leading, word, trailing = split_word_and_punctuation("recieved")
     assert leading == ""
     assert word == "recieved"
     assert trailing == ""
 
-    # Trailing comma
     leading, word, trailing = split_word_and_punctuation("recieved,")
     assert leading == ""
     assert word == "recieved"
     assert trailing == ","
 
-    # Enclosed in parentheses
     leading, word, trailing = split_word_and_punctuation("(definately)")
     assert leading == "("
     assert word == "definately"
     assert trailing == ")"
 
-    # Word with apostrophe
     leading, word, trailing = split_word_and_punctuation("don't.")
     assert leading == ""
     assert word == "don't"
@@ -62,18 +57,14 @@ def test_split_word_and_punctuation():
 
 
 def test_preserve_capitalization():
-    # Lowercase
     assert preserve_capitalization("recieve", "receive") == "receive"
     assert preserve_capitalization("teh", "the") == "the"
 
-    # Title Case
     assert preserve_capitalization("Recieve", "receive") == "Receive"
     assert preserve_capitalization("Accomodate", "accommodate") == "Accommodate"
 
-    # All Uppercase
     assert preserve_capitalization("RECIEVE", "receive") == "RECEIVE"
     assert preserve_capitalization("DEFINATELY", "definitely") == "DEFINITELY"
 
-    # Mixed or empty
     assert preserve_capitalization("", "word") == "word"
     assert preserve_capitalization("word", "") == ""

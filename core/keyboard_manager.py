@@ -1,8 +1,8 @@
-"""Dispatch configured Windows shortcuts and suppress only their trigger keys."""
 
 from __future__ import annotations
 
 import threading
+import logging
 from typing import Callable
 
 import uiautomation as auto
@@ -29,6 +29,7 @@ _BINDINGS = {
     "undo": "undo_shortcut",
     "cancel_restore": "cancel_shortcut",
 }
+_log = logging.getLogger(__name__)
 
 
 def normalize_key(key: Key | KeyCode | None) -> Key | KeyCode | None:
@@ -60,7 +61,7 @@ def parse_hotkey_string(shortcut: str) -> frozenset[Key | KeyCode]:
     if len(triggers) != 1:
         return frozenset()
     if len(keys) == 1 and isinstance(triggers[0], KeyCode):
-        return frozenset()  # Keep ordinary typing available.
+        return frozenset()
     return frozenset(keys)
 
 
@@ -126,7 +127,6 @@ class KeyboardManager:
 
     @property
     def action_revision(self) -> int:
-        """Keep the original shortcut's revision through detection, inference, and paste."""
         with self._lock:
             return self._input_revision if self._dispatch_revision is None else self._dispatch_revision
 
@@ -141,7 +141,10 @@ class KeyboardManager:
                     and (self._dispatch_hwnd is None or self._dispatch_hwnd == win32gui.GetForegroundWindow()))
 
     def _win32_filter(self, message, data):
-        if data.flags & 0x12:  # Windows marks injected keystrokes in these two bits.
+        if data.vkCode == Key.f5.value.vk:
+            _log.info("F5 event message=%s injected=%s enabled=%s busy=%s",
+                      message, bool(data.flags & 0x12), self.config.enabled, self._busy)
+        if data.flags & 0x12:
             return False
         key = _SPECIAL_KEYS.get(data.vkCode, KeyCode.from_vk(data.vkCode))
         if message in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN):
@@ -153,7 +156,7 @@ class KeyboardManager:
         listener = self._listener
         if handled and listener is not None:
             listener.suppress_event()
-        return False  # Dispatch happened here, before Windows delivers the key.
+        return False
 
     def _on_press(self, raw_key: Key | KeyCode | None) -> bool:
         key = normalize_key(raw_key)
@@ -175,8 +178,9 @@ class KeyboardManager:
                 if callback is None or not self._action_enabled(action):
                     continue
                 self._pending = (binding, callback, win32gui.GetForegroundWindow())
+                _log.info("Shortcut matched action=%s", action)
                 if action == "cancel_restore" and binding == {Key.esc}:
-                    return False  # Also let the focused application handle Escape.
+                    return False
                 self._suppressed_keys.add(raw_key)
                 return True
             return False
@@ -216,6 +220,8 @@ class KeyboardManager:
             try:
                 with auto.UIAutomationInitializerInThread():
                     callback()
+            except Exception:
+                _log.exception("Shortcut action failed")
             finally:
                 with self._lock:
                     self._busy = False

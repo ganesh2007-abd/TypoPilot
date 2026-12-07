@@ -1,4 +1,3 @@
-"""Ensure a clipped model result cannot become an edit."""
 
 import sys
 from contextlib import nullcontext

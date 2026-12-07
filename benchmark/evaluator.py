@@ -1,8 +1,3 @@
-"""TypoPilot Automated Benchmark Evaluator.
-
-Universal benchmark tool for evaluating word-level spelling accuracy and sentence-level
-grammar correction. Supports Peter Norvig format (.txt), JSON, CSV, and TSV datasets.
-"""
 
 from __future__ import annotations
 
@@ -15,7 +10,6 @@ import time
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-# Ensure project root is in sys.path
 root_dir = Path(__file__).resolve().parent.parent
 if str(root_dir) not in sys.path:
     sys.path.insert(0, str(root_dir))
@@ -27,7 +21,6 @@ from nlp.style_transfer import StyleTransferEngine
 
 
 def parse_dataset_file(file_path: Path, kind: str | None = None) -> Tuple[str, List[Dict]]:
-    """Load a validated set of word, sentence, or tone pairs."""
     path = Path(file_path)
     suffix = path.suffix.lower()
     field_groups = {
@@ -86,7 +79,6 @@ def parse_dataset_file(file_path: Path, kind: str | None = None) -> Tuple[str, L
 
 
 def evaluate_words(spell_checker: SpellChecker, items: List[Dict], dataset_name: str = "Custom") -> Dict[str, float]:
-    """Evaluates word-level spelling suggestions on test items."""
     total = len(items)
     if total == 0:
         print("[!] No items found to evaluate.")
@@ -122,7 +114,6 @@ def evaluate_words(spell_checker: SpellChecker, items: List[Dict], dataset_name:
         if target in sug_lower[:5]:
             top5 += 1
 
-        # Periodic progress update for large datasets
         if idx % 100 == 0 or idx == total:
             sys.stdout.write(f"\r    Processed: {idx}/{total} words (Top-1 so far: {top1/idx*100:.1f}%)")
             sys.stdout.flush()
@@ -152,7 +143,6 @@ def evaluate_words(spell_checker: SpellChecker, items: List[Dict], dataset_name:
 
 
 def evaluate_sentences(corrector: SentenceCorrector, items: List[Dict], dataset_name: str = "Custom") -> Dict[str, float]:
-    """Evaluates sentence-level grammar correction on test items."""
     total = len(items)
     if total == 0:
         print("[!] No sentence items found to evaluate.")
@@ -173,7 +163,6 @@ def evaluate_sentences(corrector: SentenceCorrector, items: List[Dict], dataset_
 
         latencies.append((t1 - t0) * 1000.0)
 
-        # Normalize comparison
         if actual.strip().rstrip(".!?").lower() == expected.strip().rstrip(".!?").lower():
             exact_matches += 1
 
@@ -198,7 +187,6 @@ def evaluate_sentences(corrector: SentenceCorrector, items: List[Dict], dataset_
 
 
 def evaluate_tone_transfer(style_transfer: StyleTransferEngine, items: List[Dict], dataset_name: str = "Custom") -> Dict[str, float]:
-    """Evaluates tone and style transfer rewriting on test items."""
     total = len(items)
     if total == 0:
         print("[!] No tone items found to evaluate.")
@@ -219,7 +207,6 @@ def evaluate_tone_transfer(style_transfer: StyleTransferEngine, items: List[Dict
 
         latencies.append((t1 - t0) * 1000.0)
 
-        # Normalize comparison
         if actual.strip().rstrip(".!?").lower() == expected.strip().rstrip(".!?").lower():
             exact_matches += 1
 

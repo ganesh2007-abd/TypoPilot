@@ -1,10 +1,45 @@
-"""Regression tests for local grammar and clipboard-based text interaction."""
+
+import pytest
 
 from config import TypoPilotConfig
 from core import clipboard
+from core import text_handler
 from nlp.sentence_corrector import SentenceCorrector
 from nlp.spell_checker import SpellChecker
 from tests.test_correction_manager import make_manager
+
+
+def test_ole_clipboard_word_correction_and_undo_preserve_clipboard(editor, monkeypatch):
+    doc, clip = editor
+    doc.set_document("recieve", 7)
+    before = clip.contents.copy()
+
+    def unsupported():
+        raise clipboard.UnsupportedClipboardFormat("OLE data")
+
+    def deliver(text):
+        start, end = doc.selection
+        doc.set_document(doc.text[:start] + text + doc.text[end:], start + len(text))
+
+    monkeypatch.setattr(clipboard, "_snapshot", unsupported)
+    monkeypatch.setattr(text_handler, "type_unicode", deliver)
+    manager = make_manager()
+    manager.handle_next_prediction()
+    assert doc.text == "receive"
+    manager.handle_undo()
+    assert doc.text == "recieve"
+    assert clip.contents == before
+    assert clip.sequence == 0
+
+
+def test_ole_fallback_aborts_after_intervening_input(editor, monkeypatch):
+    doc, _ = editor
+    doc.set_document("recieve", 7)
+    handler = text_handler.TextHandler()
+    target = handler.detect_word_at_cursor().target
+    monkeypatch.setattr(text_handler, "type_unicode", lambda text: pytest.fail("stale edit"))
+    assert handler._replace_without_clipboard(target, "receive", lambda: False) == (False, None)
+    assert doc.text == "recieve"
 
 
 def test_clipboard_restored_after_rewrite_and_no_op(editor):
@@ -94,18 +129,15 @@ def test_fallback_edit_does_not_block_undo_in_another_editor(editor):
 
 
 def test_sentence_and_paragraph_corrections():
-    """Scenario: User highlights sentence or multi-line paragraph and triggers Ctrl+F2."""
     cfg = TypoPilotConfig(sentence_correction_enabled=False)
     checker = SpellChecker(cfg)
     corrector = SentenceCorrector(cfg, checker)
 
-    # Single sentence test cases
     assert "He goes to college every day." in corrector.correct_text("He go to college every day.")
     assert "She doesn't like mathematics." in corrector.correct_text("She don't like mathematics.")
     assert "They were playing football." in corrector.correct_text("They was playing football.")
     assert "I have completed my assignment." in corrector.correct_text("I has completed my assignment.")
 
-    # Multi-line paragraph correction
     paragraph = (
         "He go to college everyday and attend classes regularly.\n"
         "She don't like mathematics but they was studying hard."

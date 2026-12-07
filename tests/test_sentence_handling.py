@@ -1,4 +1,3 @@
-"""Exercise selected-text corrections with the simulated Windows editor."""
 
 from config import TypoPilotConfig
 from pynput.keyboard import Key

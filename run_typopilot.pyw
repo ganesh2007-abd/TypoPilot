@@ -1,8 +1,3 @@
-"""TypoPilot Windowless Background Launcher.
-
-Double-clicking this file runs TypoPilot quietly in the background
-without popping up any command prompt window.
-"""
 
 import subprocess
 import sys

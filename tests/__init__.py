@@ -1,1 +1,0 @@
-# TypoPilot test suite package

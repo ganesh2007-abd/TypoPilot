@@ -12,7 +12,6 @@ from nlp.text_preprocessor import clean_and_normalize
 
 @dataclass
 class CandidateItem:
-    """Represents a potential spelling correction candidate."""
     word: str
     edit_distance: int
     frequency: int
@@ -20,7 +19,6 @@ class CandidateItem:
 
 
 class CandidateGenerator:
-    """Generates and ranks spelling correction candidates using SymSpell and word frequency."""
 
     def __init__(self, max_edit_distance: int = 2, prefix_length: int = 7):
         self.max_edit_distance = max_edit_distance
@@ -33,7 +31,6 @@ class CandidateGenerator:
         self._load_dictionaries()
 
     def _load_dictionaries(self) -> None:
-        """Loads the standard English frequency dictionary (82,765 words)."""
         if self._loaded:
             return
 
@@ -44,7 +41,6 @@ class CandidateGenerator:
         self._loaded = True
 
     def is_known_word(self, word: str) -> bool:
-        """Checks if a word is in the dictionary."""
         return clean_and_normalize(word).lower() in self.sym_spell.words
 
     def generate(
@@ -53,10 +49,7 @@ class CandidateGenerator:
         max_edit_distance: Optional[int] = None,
         max_suggestions: int = 5,
     ) -> List[CandidateItem]:
-        """Generates ranked correction candidates for a target word.
-
-        Returns candidates sorted primarily by edit distance, secondarily by frequency.
-        """
+        
         if not word:
             return []
 
@@ -65,7 +58,7 @@ class CandidateGenerator:
 
         suggestions = self.sym_spell.lookup(
             clean_word,
-            Verbosity.ALL,  # Return all candidates within edit distance
+            Verbosity.ALL, 
             max_edit_distance=dist,
             include_unknown=False,
         )

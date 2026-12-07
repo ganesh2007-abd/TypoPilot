@@ -1,4 +1,3 @@
-"""Regression tests for corrections that change document text."""
 
 import re
 from types import SimpleNamespace
